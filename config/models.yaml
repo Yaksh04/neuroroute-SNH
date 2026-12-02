@@ -1,0 +1,24 @@
+# Replace the provider, model name, and zero-price placeholders before live use.
+# Set the URL and API key in .env, or change the variable names per tier.
+models:
+  small:
+    provider: PLACEHOLDER
+    base_url_env: LLM_BASE_URL
+    api_key_env: LLM_API_KEY
+    model_name: PLACEHOLDER_SMALL
+    price_in_per_1m: 0.0
+    price_out_per_1m: 0.0
+  medium:
+    provider: PLACEHOLDER
+    base_url_env: LLM_BASE_URL
+    api_key_env: LLM_API_KEY
+    model_name: PLACEHOLDER_MEDIUM
+    price_in_per_1m: 0.0
+    price_out_per_1m: 0.0
+  large:
+    provider: PLACEHOLDER
+    base_url_env: LLM_BASE_URL
+    api_key_env: LLM_API_KEY
+    model_name: PLACEHOLDER_LARGE
+    price_in_per_1m: 0.0
+    price_out_per_1m: 0.0
