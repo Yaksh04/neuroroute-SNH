@@ -16,6 +16,9 @@ _MODEL_FIELDS = (
     "price_in_per_1m",
     "price_out_per_1m",
 )
+_MODEL_OPTIONS = ("json_mode", "max_tokens", "reasoning_effort")
+_DEFAULT_JSON_MODE = True
+_DEFAULT_MAX_TOKENS = 512
 
 
 class ConfigError(ValueError):
@@ -32,6 +35,9 @@ class ModelConfig:
     price_out_per_1m: float
     base_url: str | None = None
     api_key: str | None = field(default=None, repr=False)
+    json_mode: bool = _DEFAULT_JSON_MODE
+    max_tokens: int = _DEFAULT_MAX_TOKENS
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -64,9 +70,20 @@ def load_config(
     models = {}
     for tier in _TIERS:
         location = f"models.{tier}"
-        entry = _require_fields(tiers[tier], _MODEL_FIELDS, location)
+        entry = _require_fields(tiers[tier], _MODEL_FIELDS, location, _MODEL_OPTIONS)
         base_url_env = _read_env_name(entry["base_url_env"], f"{location}.base_url_env")
         api_key_env = _read_env_name(entry["api_key_env"], f"{location}.api_key_env")
+        json_mode = entry.get("json_mode", _DEFAULT_JSON_MODE)
+        if not isinstance(json_mode, bool):
+            raise ConfigError(f"{location}.json_mode must be a boolean")
+        max_tokens = entry.get("max_tokens", _DEFAULT_MAX_TOKENS)
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < 1
+        ):
+            raise ConfigError(f"{location}.max_tokens must be a positive integer")
+        reasoning_effort = entry.get("reasoning_effort")
         models[tier] = ModelConfig(
             provider=_read_text(entry["provider"], f"{location}.provider"),
             base_url_env=base_url_env,
@@ -80,14 +97,26 @@ def load_config(
             ),
             base_url=os.getenv(base_url_env, environment.get(base_url_env)) or None,
             api_key=os.getenv(api_key_env, environment.get(api_key_env)) or None,
+            json_mode=json_mode,
+            max_tokens=max_tokens,
+            reasoning_effort=(
+                None
+                if reasoning_effort is None
+                else _read_text(reasoning_effort, f"{location}.reasoning_effort")
+            ),
         )
     return ModelRegistry(models, mock=environment.get("NEUROROUTE_MOCK") == "1")
 
 
 def _require_fields(
-    value: object, required: tuple[str, ...], location: str
+    value: object,
+    required: tuple[str, ...],
+    location: str,
+    optional: tuple[str, ...] = (),
 ) -> dict[str, object]:
-    if not isinstance(value, dict) or value.keys() != set(required):
+    if not isinstance(value, dict) or not set(required) <= value.keys() <= set(
+        required + optional
+    ):
         raise ConfigError(f"{location} must have these fields: {', '.join(required)}")
     return value
 

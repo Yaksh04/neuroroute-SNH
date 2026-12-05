@@ -1,15 +1,23 @@
 from dataclasses import dataclass, field
+from typing import Literal
+
+CallStatus = Literal["ok", "parse_failed", "api_error"]
 
 
 @dataclass
 class CallRecord:
     node: str
     model: str
-    tokens_in: int
-    tokens_out: int
+    tokens_in: int | None
+    tokens_out: int | None
     latency_s: float
     cost_usd: float
     cached: bool = False
+    status: CallStatus = "ok"
+    finish_reason: str | None = None
+    raw_failure_text: str | None = None
+    status_code: int | None = None
+    error_code: str | None = None
 
 
 @dataclass
@@ -17,6 +25,7 @@ class NodeResult:
     output: str
     records: list[CallRecord] = field(default_factory=list)
     extra: dict[str, object] = field(default_factory=dict)
+    status: CallStatus = "ok"
 
 
 @dataclass

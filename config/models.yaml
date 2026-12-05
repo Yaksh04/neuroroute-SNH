@@ -8,6 +8,9 @@ models:
     model_name: openai/gpt-oss-20b
     price_in_per_1m: 0.17
     price_out_per_1m: 0.36
+    json_mode: false
+    max_tokens: 1024
+    reasoning_effort: null
   medium:
     provider: groq
     base_url_env: GROQ_BASE_URL
@@ -15,6 +18,9 @@ models:
     model_name: openai/gpt-oss-120b
     price_in_per_1m: 0.33
     price_out_per_1m: 0.71
+    json_mode: false
+    max_tokens: 1024
+    reasoning_effort: null
   large:
     provider: groq
     base_url_env: GROQ_BASE_URL
@@ -22,3 +28,6 @@ models:
     model_name: qwen/qwen3.8-27b
     price_in_per_1m: 0.80
     price_out_per_1m: 4.00
+    json_mode: true
+    max_tokens: 512
+    reasoning_effort: null

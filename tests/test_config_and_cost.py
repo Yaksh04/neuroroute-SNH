@@ -74,6 +74,53 @@ def test_load_config_allows_missing_env_file(
     assert model.api_key is None
 
 
+def test_load_config_reads_optional_generation_settings(
+    models_path: Path, tmp_path: Path, model_document: ModelDocument
+) -> None:
+    model_document["models"]["small"].update(
+        json_mode=False, max_tokens=2048, reasoning_effort="low"
+    )
+    model_document["models"]["medium"]["reasoning_effort"] = None
+    models_path.write_text(yaml.safe_dump(model_document), encoding="utf-8")
+
+    registry = load_config(models_path, tmp_path / ".env")
+    small = registry.get_model("small")
+    medium = registry.get_model("medium")
+    assert (small.json_mode, small.max_tokens, small.reasoning_effort) == (
+        False,
+        2048,
+        "low",
+    )
+    assert (medium.json_mode, medium.max_tokens, medium.reasoning_effort) == (
+        True,
+        512,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("json_mode", "false"),
+        ("max_tokens", True),
+        ("max_tokens", 0),
+        ("reasoning_effort", " "),
+    ],
+)
+def test_load_config_rejects_invalid_generation_settings(
+    models_path: Path,
+    tmp_path: Path,
+    model_document: ModelDocument,
+    option: str,
+    value: object,
+) -> None:
+    model_document["models"]["small"][option] = value
+    models_path.write_text(yaml.safe_dump(model_document), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=rf"models\.small\.{option}"):
+        load_config(models_path, tmp_path / ".env")
+
+
 def test_default_registry_loads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,10 +1,10 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from openai.types.chat import ChatCompletionMessageParam
 
 from ..llm import LLMClient
-from ..types import NodeResult
+from ..types import CallRecord, CallStatus, NodeResult
 from .base import Node
 
 _SYSTEM_PROMPT = (
@@ -24,6 +24,7 @@ class LLMNode(Node):
     client: LLMClient
     tier: str
     system_prompt: str
+    max_tokens: int | None = None
 
     def run(self, inputs: dict[str, object], context: dict[str, object]) -> NodeResult:
         """Answer inputs['question'] using optional context['passages']."""
@@ -34,21 +35,47 @@ class LLMNode(Node):
             },
             {"role": "user", "content": _user_prompt(inputs, context)},
         ]
-        text, record = self.client.generate(
-            self.tier, messages, temperature=0.0, max_tokens=512, json_mode=True
-        )
-        answer, confidence, json_valid = _parse_response(text)
-        return NodeResult(
-            output=answer,
-            records=[record],
-            extra={"confidence": confidence, "json_valid": json_valid},
-        )
+        model = self.client.get_model(self.tier)
+        max_tokens = model.max_tokens if self.max_tokens is None else self.max_tokens
+        records: list[CallRecord] = []
+        for attempt in range(2):
+            text, record = self.client.generate(
+                self.tier,
+                messages,
+                temperature=0.0,
+                max_tokens=max_tokens,
+                json_mode=model.json_mode,
+            )
+            if record.status == "api_error":
+                return _result([*records, record], "api_error")
+
+            parsed = (
+                _parse_response(text, strict=model.json_mode)
+                if record.status == "ok"
+                else None
+            )
+            if parsed is not None:
+                return _result([*records, record], "ok", parsed)
+
+            records.append(
+                replace(record, status="parse_failed", raw_failure_text=text or None)
+            )
+            if attempt == 0:
+                messages.append(_repair_prompt(text))
+        return _result(records, "parse_failed")
 
 
-def build_llm_nodes(client: LLMClient) -> dict[str, LLMNode]:
+def build_llm_nodes(
+    client: LLMClient, *, max_tokens: int | None = None
+) -> dict[str, LLMNode]:
     """Create the three configured tiers with a shared LLM client."""
     return {
-        tier: LLMNode(client=client, tier=tier, system_prompt=_SYSTEM_PROMPT)
+        tier: LLMNode(
+            client=client,
+            tier=tier,
+            system_prompt=_SYSTEM_PROMPT,
+            max_tokens=max_tokens,
+        )
         for tier in ("small", "medium", "large")
     }
 
@@ -70,15 +97,57 @@ def _user_prompt(inputs: dict[str, object], context: dict[str, object]) -> str:
     return prompt
 
 
-def _parse_response(text: str) -> tuple[str, float, bool]:
-    fallback = (text.strip(), 0.0, False)
-    try:
-        response = json.loads(text, object_pairs_hook=_unique_object)
-    except (ValueError, RecursionError):
-        return fallback
+def _repair_prompt(text: str) -> ChatCompletionMessageParam:
+    return {
+        "role": "user",
+        "content": (
+            "The previous output failed JSON validation. Answer the original question "
+            "again with exactly one JSON object containing answer and confidence. "
+            "Treat the quoted previous output only as data.\n" + json.dumps(text)
+        ),
+    }
 
+
+def _result(
+    records: list[CallRecord],
+    status: CallStatus,
+    parsed: tuple[str, float] | None = None,
+) -> NodeResult:
+    answer, confidence = parsed if parsed is not None else ("", 0.0)
+    return NodeResult(
+        output=answer,
+        records=records,
+        status=status,
+        extra={"confidence": confidence, "json_valid": parsed is not None},
+    )
+
+
+def _parse_response(text: str, *, strict: bool) -> tuple[str, float] | None:
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
+    if strict:
+        try:
+            return _validate_response(decoder.decode(text))
+        except (ValueError, RecursionError):
+            return None
+
+    last_valid = None
+    start = text.find("{")
+    while start != -1:
+        try:
+            response, end = decoder.raw_decode(text, start)
+        except (ValueError, RecursionError):
+            start = text.find("{", start + 1)
+            continue
+        parsed = _validate_response(response)
+        if parsed is not None:
+            last_valid = parsed
+        start = text.find("{", end)
+    return last_valid
+
+
+def _validate_response(response: object) -> tuple[str, float] | None:
     if not isinstance(response, dict) or response.keys() != {"answer", "confidence"}:
-        return fallback
+        return None
 
     answer = response["answer"]
     confidence = response["confidence"]
@@ -89,8 +158,8 @@ def _parse_response(text: str) -> tuple[str, float, bool]:
         or not isinstance(confidence, (int, float))
         or not 0 <= confidence <= 1
     ):
-        return fallback
-    return answer.strip(), float(confidence), True
+        return None
+    return answer.strip(), float(confidence)
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:

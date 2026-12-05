@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from openai import APIStatusError, OpenAI
+from openai import BadRequestError, OpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from neuroroute import llm
@@ -48,6 +48,7 @@ def test_mock_disk_cache_keeps_original_call_record(
     assert original.tokens_in > 0
     assert 0 < original.tokens_out <= 64
     assert original.latency_s == 0.25
+    assert original.status == "ok"
     assert original.cost_usd == pytest.approx(
         (2.0 * original.tokens_in + 6.0 * original.tokens_out) / 1_000_000
     )
@@ -101,6 +102,7 @@ def test_provider_calls_retry_only_transient_errors(
         registry.get_model("small"),
         base_url="https://provider.invalid/v1",
         api_key="test-key",
+        reasoning_effort="low",
     )
     registry = ModelRegistry({"small": model})
     cache = DiskCache(tmp_path / "responses.sqlite3")
@@ -147,16 +149,19 @@ def test_provider_calls_retry_only_transient_errors(
     monkeypatch.setattr(llm, "sleep", delays.append)
     client = llm.LLMClient(registry, cache)
 
+    text, record = client.generate("small", _MESSAGES, 0.0, 64, json_mode)
     if statuses[-1] == 200:
-        text, record = client.generate("small", _MESSAGES, 0.0, 64, json_mode)
         assert json.loads(text) == {"answer": "ok"}
+        assert record.status == "ok"
+        assert record.finish_reason == "stop"
         assert (record.tokens_in, record.tokens_out) == (12, 7)
         assert record.cost_usd == pytest.approx(0.000066)
         assert not record.cached
     else:
-        with pytest.raises(APIStatusError) as caught:
-            client.generate("small", _MESSAGES, 0.0, 64, json_mode)
-        assert caught.value.status_code == statuses[-1]
+        assert text == ""
+        assert record.status == "api_error"
+        assert record.status_code == statuses[-1]
+        assert (record.tokens_in, record.tokens_out) == (None, None)
 
     assert len(requests) == len(statuses)
     assert delays == expected_delays
@@ -167,6 +172,55 @@ def test_provider_calls_retry_only_transient_errors(
     assert body["messages"] == list(_MESSAGES)
     assert body["temperature"] == 0.0
     assert body["max_tokens"] == 64
+    assert body["reasoning_effort"] == "low"
     assert body.get("response_format") == (
         {"type": "json_object"} if json_mode else None
     )
+
+
+@pytest.mark.parametrize("with_metadata", [False, True])
+def test_groq_json_validation_failure_keeps_available_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    registry: ModelRegistry,
+    with_metadata: bool,
+) -> None:
+    monkeypatch.setenv("NEUROROUTE_MOCK", "1")
+    raw = '{"answer":"cut off'
+    details = {"code": "json_validate_failed", "failed_generation": raw}
+    payload: dict[str, object] = {"error": details}
+    if with_metadata:
+        payload.update(
+            usage={"prompt_tokens": 18, "completion_tokens": 64}, finish_reason="length"
+        )
+    response = httpx.Response(
+        400, json=payload, request=httpx.Request("POST", "https://provider.invalid/v1")
+    )
+    counts = iter((0.0, 0.5, 1.0, 1.25))
+    monkeypatch.setattr(llm, "perf_counter", lambda: next(counts))
+    replies = iter(
+        (BadRequestError("simulated failure", response=response, body=details), None)
+    )
+
+    def complete(*_args: object) -> tuple[str, int, int]:
+        error = next(replies)
+        if error is not None:
+            raise error
+        return '{"answer":"Paris","confidence":0.9}', 14, 11
+
+    monkeypatch.setattr(llm.MockLLMClient, "complete", complete)
+    client = llm.LLMClient(registry, DiskCache(tmp_path / "responses.sqlite3"))
+    text, failed = client.generate("small", _MESSAGES, 0.0, 64, json_mode=True)
+    _, fresh = client.generate("small", _MESSAGES, 0.0, 64, json_mode=True)
+
+    assert text == failed.raw_failure_text == raw
+    assert failed.status == "parse_failed"
+    assert failed.error_code == "json_validate_failed"
+    assert failed.status_code == 400
+    assert failed.latency_s == 0.5
+    assert failed.finish_reason == ("length" if with_metadata else None)
+    assert (failed.tokens_in, failed.tokens_out) == (
+        (18, 64) if with_metadata else (None, None)
+    )
+    assert failed.cost_usd == pytest.approx(0.00042 if with_metadata else 0.0)
+    assert fresh.status == "ok" and not fresh.cached
