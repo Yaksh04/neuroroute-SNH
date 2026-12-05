@@ -2,23 +2,23 @@
 # Set the URL and API key in .env, or change the variable names per tier.
 models:
   small:
-    provider: PLACEHOLDER
-    base_url_env: LLM_BASE_URL
-    api_key_env: LLM_API_KEY
-    model_name: PLACEHOLDER_SMALL
-    price_in_per_1m: 0.0
-    price_out_per_1m: 0.0
+    provider: groq
+    base_url_env: GROQ_BASE_URL
+    api_key_env: GROQ_API_KEY
+    model_name: openai/gpt-oss-20b
+    price_in_per_1m: 0.17
+    price_out_per_1m: 0.36
   medium:
-    provider: PLACEHOLDER
-    base_url_env: LLM_BASE_URL
-    api_key_env: LLM_API_KEY
-    model_name: PLACEHOLDER_MEDIUM
-    price_in_per_1m: 0.0
-    price_out_per_1m: 0.0
+    provider: groq
+    base_url_env: GROQ_BASE_URL
+    api_key_env: GROQ_API_KEY
+    model_name: openai/gpt-oss-120b
+    price_in_per_1m: 0.33
+    price_out_per_1m: 0.71
   large:
-    provider: PLACEHOLDER
-    base_url_env: LLM_BASE_URL
-    api_key_env: LLM_API_KEY
-    model_name: PLACEHOLDER_LARGE
-    price_in_per_1m: 0.0
-    price_out_per_1m: 0.0
+    provider: groq
+    base_url_env: GROQ_BASE_URL
+    api_key_env: GROQ_API_KEY
+    model_name: qwen/qwen3.8-27b
+    price_in_per_1m: 0.80
+    price_out_per_1m: 4.00

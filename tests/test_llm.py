@@ -1,0 +1,172 @@
+import json
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+
+import httpx
+import pytest
+from openai import APIStatusError, OpenAI
+from openai.types.chat import ChatCompletionMessageParam
+
+from neuroroute import llm
+from neuroroute.cache import DiskCache
+from neuroroute.config import ModelConfig, ModelRegistry, load_config
+
+_MESSAGES: tuple[ChatCompletionMessageParam, ...] = (
+    {"role": "user", "content": "Return an answer."},
+)
+
+
+@pytest.fixture
+def registry() -> ModelRegistry:
+    model = ModelConfig(
+        provider="test-provider",
+        base_url_env="TEST_BASE_URL",
+        api_key_env="TEST_API_KEY",
+        model_name="test-model",
+        price_in_per_1m=2.0,
+        price_out_per_1m=6.0,
+    )
+    return ModelRegistry({"small": model})
+
+
+def test_mock_disk_cache_keeps_original_call_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: ModelRegistry
+) -> None:
+    monkeypatch.setenv("NEUROROUTE_MOCK", "1")
+    ticks = iter((10.0, 10.25))
+    monkeypatch.setattr(llm, "perf_counter", lambda: next(ticks))
+    path = tmp_path / "cache" / "responses.sqlite3"
+
+    client = llm.LLMClient(registry, DiskCache(path))
+    text, original = client.generate("small", _MESSAGES, 0.0, 64)
+    reopened = llm.LLMClient(registry, DiskCache(path))
+    cached_text, hit = reopened.generate("small", _MESSAGES, 0, 64)
+
+    assert text == cached_text
+    assert original.model == "test-model"
+    assert original.tokens_in > 0
+    assert 0 < original.tokens_out <= 64
+    assert original.latency_s == 0.25
+    assert original.cost_usd == pytest.approx(
+        (2.0 * original.tokens_in + 6.0 * original.tokens_out) / 1_000_000
+    )
+    assert not original.cached
+    assert hit == replace(original, cached=True)
+
+
+def test_mock_json_mode_is_deterministic_and_has_a_separate_cache_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NEUROROUTE_MOCK", raising=False)
+    env_path = tmp_path / ".env"
+    env_path.write_text("NEUROROUTE_MOCK=1\n", encoding="utf-8")
+    registry = load_config(env_path=env_path)
+    client = llm.LLMClient(registry, DiskCache(tmp_path / "responses.sqlite3"))
+    fresh_client = llm.LLMClient(registry, DiskCache(tmp_path / "other.sqlite3"))
+
+    plain_text, _ = client.generate("small", _MESSAGES, 0.0, 64)
+    text, record = client.generate("small", _MESSAGES, 0.0, 64, json_mode=True)
+    repeat_text, repeat = fresh_client.generate(
+        "small", _MESSAGES, 0.0, 64, json_mode=True
+    )
+
+    assert not record.cached
+    assert not repeat.cached
+    assert json.loads(text)["answer"] != plain_text
+    assert (text, record.tokens_in, record.tokens_out) == (
+        repeat_text,
+        repeat.tokens_in,
+        repeat.tokens_out,
+    )
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected_delays", "json_mode"),
+    [
+        ((429, 503, None, 200), [1, 2, 4], True),
+        ((429, 429, 429, 429), [1, 2, 4], True),
+        ((401,), [], False),
+    ],
+)
+def test_provider_calls_retry_only_transient_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    registry: ModelRegistry,
+    statuses: tuple[int | None, ...],
+    expected_delays: list[int],
+    json_mode: bool,
+) -> None:
+    model = replace(
+        registry.get_model("small"),
+        base_url="https://provider.invalid/v1",
+        api_key="test-key",
+    )
+    registry = ModelRegistry({"small": model})
+    cache = DiskCache(tmp_path / "responses.sqlite3")
+    monkeypatch.setenv("NEUROROUTE_MOCK", "1")
+    llm.LLMClient(registry, cache).generate("small", _MESSAGES, 0.0, 64, json_mode)
+    monkeypatch.setenv("NEUROROUTE_MOCK", "0")
+    calls = iter(statuses)
+    requests: list[httpx.Request] = []
+    delays: list[int] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        status = next(calls)
+        if status is None:
+            raise httpx.ReadTimeout("simulated timeout", request=request)
+        if status != 200:
+            return httpx.Response(
+                status, json={"error": {"message": "simulated error"}}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "test-completion",
+                "model": "test-model",
+                "object": "chat.completion",
+                "created": 0,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"answer":"ok"}'},
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 7,
+                    "total_tokens": 19,
+                },
+            },
+        )
+
+    http_client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm, "OpenAI", partial(OpenAI, http_client=http_client))
+    monkeypatch.setattr(llm, "sleep", delays.append)
+    client = llm.LLMClient(registry, cache)
+
+    if statuses[-1] == 200:
+        text, record = client.generate("small", _MESSAGES, 0.0, 64, json_mode)
+        assert json.loads(text) == {"answer": "ok"}
+        assert (record.tokens_in, record.tokens_out) == (12, 7)
+        assert record.cost_usd == pytest.approx(0.000066)
+        assert not record.cached
+    else:
+        with pytest.raises(APIStatusError) as caught:
+            client.generate("small", _MESSAGES, 0.0, 64, json_mode)
+        assert caught.value.status_code == statuses[-1]
+
+    assert len(requests) == len(statuses)
+    assert delays == expected_delays
+    assert str(requests[0].url) == "https://provider.invalid/v1/chat/completions"
+    assert requests[0].headers["Authorization"] == "Bearer test-key"
+    body = json.loads(requests[0].content)
+    assert body["model"] == "test-model"
+    assert body["messages"] == list(_MESSAGES)
+    assert body["temperature"] == 0.0
+    assert body["max_tokens"] == 64
+    assert body.get("response_format") == (
+        {"type": "json_object"} if json_mode else None
+    )

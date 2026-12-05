@@ -2,7 +2,7 @@
 
 NeuroRoute is an adaptive AI inference system for hackathon challenge **SNH-AI-02**. It is designed to build an execution graph for each input, choosing a model, deciding whether to use retrieval, tools, a verifier, or vision or audio processing, and setting a budget and stopping criteria.
 
-The repository currently contains the shared data types, model registry, and token cost calculation. The inference pipeline and benchmarks are planned.
+The repository currently contains the shared data types, model registry, token cost calculation, and cached LLM client. The inference pipeline and benchmarks are planned.
 
 ## Planned pipeline
 
@@ -24,7 +24,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\ruff.exe check .
 ```
 
-The config and cost tests run offline without API credentials.
+The tests run offline without API credentials. Set `NEUROROUTE_MOCK=1` in `.env` or your shell before creating an `LLMClient` to use deterministic mock responses. The client caches responses in `data/cache/`. Cache hits retain the original tokens, latency, and cost with `cached=True`.
 
 ## Repository layout
 
