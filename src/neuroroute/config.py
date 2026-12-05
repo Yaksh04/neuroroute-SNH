@@ -37,6 +37,7 @@ class ModelConfig:
 @dataclass(frozen=True)
 class ModelRegistry:
     _models: dict[str, ModelConfig]
+    mock: bool = False
 
     def get_model(self, tier: str) -> ModelConfig:
         """Look up a model by tier. An unknown tier raises KeyError."""
@@ -80,7 +81,7 @@ def load_config(
             base_url=os.getenv(base_url_env, environment.get(base_url_env)) or None,
             api_key=os.getenv(api_key_env, environment.get(api_key_env)) or None,
         )
-    return ModelRegistry(models)
+    return ModelRegistry(models, mock=environment.get("NEUROROUTE_MOCK") == "1")
 
 
 def _require_fields(

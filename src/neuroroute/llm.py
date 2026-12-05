@@ -27,7 +27,7 @@ class MockLLMClient:
     ) -> tuple[str, int, int]:
         text = f"Mock response {request_key[:12]}"
         if json_mode:
-            text = json.dumps({"answer": text})
+            text = json.dumps({"answer": text, "confidence": 0.75})
         tokens_in = max(1, len(json.dumps(list(messages))) // 4)
         tokens_out = min(max_tokens, max(1, len(text) // 4))
         return text, tokens_in, tokens_out
