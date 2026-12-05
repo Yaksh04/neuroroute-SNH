@@ -37,10 +37,14 @@ class MockLLMClient:
         json_mode: bool,
     ) -> tuple[str, int, int]:
         text = f"Mock response {request_key[:12]}"
-        if json_mode or any(
-            message["role"] == "system" and "JSON object" in str(message.get("content"))
+        system_prompt = "\n".join(
+            str(message.get("content"))
             for message in messages
-        ):
+            if message["role"] == "system"
+        )
+        if '"verdict" and "confidence"' in system_prompt:
+            text = json.dumps({"verdict": "unsure", "confidence": 0.5})
+        elif json_mode or "JSON object" in system_prompt:
             text = json.dumps({"answer": text, "confidence": 0.75})
         tokens_in = max(1, len(json.dumps(list(messages))) // 4)
         tokens_out = min(max_tokens, max(1, len(text) // 4))

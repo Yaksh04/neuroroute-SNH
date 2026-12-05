@@ -6,7 +6,14 @@ build-backend = "setuptools.build_meta"
 name = "neuroroute"
 version = "0.1.0"
 requires-python = ">=3.11,<3.12"
-dependencies = ["openai>=2,<3", "PyYAML", "python-dotenv"]
+dependencies = [
+    "faiss-cpu",
+    "numpy",
+    "openai>=2,<3",
+    "PyYAML",
+    "python-dotenv",
+    "sentence-transformers",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,5 +1,6 @@
 # Replace the provider, model name, and zero-price placeholders before live use.
 # Set the URL and API key in .env, or change the variable names per tier.
+embedding_model: sentence-transformers/all-MiniLM-L6-v2
 models:
   small:
     provider: groq

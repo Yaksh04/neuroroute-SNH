@@ -44,6 +44,7 @@ class ModelConfig:
 class ModelRegistry:
     _models: dict[str, ModelConfig]
     mock: bool = False
+    embedding_model: str | None = None
 
     def get_model(self, tier: str) -> ModelConfig:
         """Look up a model by tier. An unknown tier raises KeyError."""
@@ -60,7 +61,7 @@ def load_config(
     except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ConfigError(f"Could not load model registry at {models_path}") from exc
 
-    root = _require_fields(document, ("models",), "registry")
+    root = _require_fields(document, ("models",), "registry", ("embedding_model",))
     tiers = _require_fields(root["models"], _TIERS, "models")
     try:
         environment = dotenv_values(env_path, encoding="utf-8-sig")
@@ -105,7 +106,16 @@ def load_config(
                 else _read_text(reasoning_effort, f"{location}.reasoning_effort")
             ),
         )
-    return ModelRegistry(models, mock=environment.get("NEUROROUTE_MOCK") == "1")
+    embedding_model = (
+        _read_text(root["embedding_model"], "embedding_model")
+        if "embedding_model" in root
+        else None
+    )
+    return ModelRegistry(
+        models,
+        mock=environment.get("NEUROROUTE_MOCK") == "1",
+        embedding_model=embedding_model,
+    )
 
 
 def _require_fields(

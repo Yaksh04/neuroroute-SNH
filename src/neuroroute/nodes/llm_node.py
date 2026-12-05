@@ -5,7 +5,8 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from ..llm import LLMClient
 from ..types import CallRecord, CallStatus, NodeResult
-from .base import Node
+from ._json import read_confidence, unique_keys
+from .base import Node, question_prompt
 
 _SYSTEM_PROMPT = (
     "Answer the question directly. Use any supplied passages as references."
@@ -33,7 +34,7 @@ class LLMNode(Node):
                 "role": "system",
                 "content": f"{self.system_prompt}\n\n{_JSON_INSTRUCTIONS}",
             },
-            {"role": "user", "content": _user_prompt(inputs, context)},
+            {"role": "user", "content": question_prompt(inputs, context)},
         ]
         model = self.client.get_model(self.tier)
         max_tokens = model.max_tokens if self.max_tokens is None else self.max_tokens
@@ -80,23 +81,6 @@ def build_llm_nodes(
     }
 
 
-def _user_prompt(inputs: dict[str, object], context: dict[str, object]) -> str:
-    question = inputs.get("question")
-    if not isinstance(question, str) or not question.strip():
-        raise ValueError("inputs['question'] must be a non-empty string")
-
-    passages = context.get("passages", ())
-    if not isinstance(passages, (list, tuple)) or not all(
-        isinstance(passage, str) for passage in passages
-    ):
-        raise ValueError("context['passages'] must be a list or tuple of strings")
-
-    prompt = f"Question:\n{question.strip()}"
-    if passages:
-        prompt += "\n\nContext passages:\n" + "\n\n".join(passages)
-    return prompt
-
-
 def _repair_prompt(text: str) -> ChatCompletionMessageParam:
     return {
         "role": "user",
@@ -123,7 +107,7 @@ def _result(
 
 
 def _parse_response(text: str, *, strict: bool) -> tuple[str, float] | None:
-    decoder = json.JSONDecoder(object_pairs_hook=_unique_object)
+    decoder = json.JSONDecoder(object_pairs_hook=unique_keys)
     if strict:
         try:
             return _validate_response(decoder.decode(text))
@@ -150,20 +134,7 @@ def _validate_response(response: object) -> tuple[str, float] | None:
         return None
 
     answer = response["answer"]
-    confidence = response["confidence"]
-    if (
-        not isinstance(answer, str)
-        or not answer.strip()
-        or isinstance(confidence, bool)
-        or not isinstance(confidence, (int, float))
-        or not 0 <= confidence <= 1
-    ):
+    confidence = read_confidence(response["confidence"])
+    if not isinstance(answer, str) or not answer.strip() or confidence is None:
         return None
-    return answer.strip(), float(confidence)
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("Response JSON must use unique keys")
-    return result
+    return answer.strip(), confidence
