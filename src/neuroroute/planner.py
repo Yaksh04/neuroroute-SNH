@@ -1,0 +1,209 @@
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from sys import float_info
+
+import yaml
+
+from ._json import read_score
+from .confidence import SIGNALS, ConfidenceSettings
+from .config import ConfigError, _require_fields
+from .estimator import EstimatorOutput
+from .estimator.base import RISKS, Risk
+from .types import BudgetSpec, ExecutionPlan, PlanNode
+
+_SETTINGS_FIELDS = (
+    "medium_min_difficulty",
+    "large_min_difficulty",
+    "verifier_min_difficulty",
+    "verifier_tier",
+    "retrieval_k",
+    "difficulty_budget_scale",
+    "risk_budgets",
+)
+
+
+@dataclass(frozen=True)
+class PlannerSettings:
+    medium_min_difficulty: float
+    large_min_difficulty: float
+    verifier_min_difficulty: float
+    verifier_tier: str
+    retrieval_k: int
+    difficulty_budget_scale: float
+    risk_budgets: dict[Risk, BudgetSpec]
+    confidence: ConfidenceSettings | None = None
+
+
+def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
+    try:
+        document = yaml.safe_load(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise ConfigError(f"Could not load planner settings at {path}") from error
+    settings = _require_fields(
+        document, _SETTINGS_FIELDS, "planner settings", ("confidence",)
+    )
+    medium = _threshold(settings, "medium_min_difficulty")
+    large = _threshold(settings, "large_min_difficulty")
+    if medium >= large:
+        raise ConfigError("medium_min_difficulty must be below large_min_difficulty")
+    verifier_tier = settings["verifier_tier"]
+    if not isinstance(verifier_tier, str) or verifier_tier not in (
+        "small",
+        "medium",
+        "large",
+    ):
+        raise ConfigError("verifier_tier must be small, medium, or large")
+    risk_budgets = _require_fields(settings["risk_budgets"], RISKS, "risk_budgets")
+    return PlannerSettings(
+        medium_min_difficulty=medium,
+        large_min_difficulty=large,
+        verifier_min_difficulty=_threshold(settings, "verifier_min_difficulty"),
+        verifier_tier=verifier_tier,
+        retrieval_k=_read_integer(settings["retrieval_k"], "retrieval_k", minimum=1),
+        difficulty_budget_scale=_read_number(
+            settings["difficulty_budget_scale"], "difficulty_budget_scale"
+        ),
+        risk_budgets={risk: _read_budget(risk_budgets[risk], risk) for risk in RISKS},
+        confidence=_read_confidence_settings(settings["confidence"])
+        if "confidence" in settings
+        else None,
+    )
+
+
+def generate_plan(
+    estimator_output: EstimatorOutput,
+    settings: PlannerSettings,
+    *,
+    tier: str | None = None,
+    verify: bool | None = None,
+) -> ExecutionPlan:
+    difficulty = read_score(estimator_output.difficulty)
+    if difficulty is None:
+        raise ValueError("Estimator difficulty must be in [0, 1]")
+
+    nodes: list[PlanNode] = []
+    preprocessing: list[str] = []
+    if estimator_output.modality in ("audio", "image"):
+        kind = "asr" if estimator_output.modality == "audio" else "vision"
+        nodes.append(PlanNode(kind, kind, {"placeholder": True}))
+        preprocessing.append(kind)
+
+    answer_dependencies = preprocessing.copy()
+    if estimator_output.needs_retrieval:
+        nodes.append(
+            PlanNode(
+                "retriever",
+                "retriever",
+                {"k": settings.retrieval_k},
+                preprocessing.copy(),
+            )
+        )
+        answer_dependencies.append("retriever")
+    if estimator_output.needs_tool:
+        nodes.append(
+            PlanNode("calculator", "calculator", depends_on=preprocessing.copy())
+        )
+        answer_dependencies.append("calculator")
+
+    if tier is None:
+        tier = _answer_tier(difficulty, settings)
+    nodes.append(PlanNode("llm", "llm", {"tier": tier}, answer_dependencies))
+    if verify is None:
+        verify = (
+            estimator_output.risk == "high"
+            or difficulty >= settings.verifier_min_difficulty
+        )
+    if verify:
+        nodes.append(
+            PlanNode(
+                "verifier",
+                "verifier",
+                {"tier": settings.verifier_tier},
+                ["llm", *answer_dependencies],
+            )
+        )
+
+    base_budget = settings.risk_budgets[estimator_output.risk]
+    multiplier = 1.0 + difficulty * settings.difficulty_budget_scale
+    budget = BudgetSpec(
+        max_cost=base_budget.max_cost * multiplier,
+        max_latency_s=base_budget.max_latency_s * multiplier,
+        max_escalations=base_budget.max_escalations,
+    )
+    return ExecutionPlan(nodes, budget)
+
+
+def format_plan(plan: ExecutionPlan) -> str:
+    """Return the plan as readable JSON suitable for printing."""
+    return json.dumps(asdict(plan), indent=2, allow_nan=False)
+
+
+def _answer_tier(difficulty: float, settings: PlannerSettings) -> str:
+    if difficulty >= settings.large_min_difficulty:
+        return "large"
+    if difficulty >= settings.medium_min_difficulty:
+        return "medium"
+    return "small"
+
+
+def _threshold(settings: dict[str, object], name: str) -> float:
+    threshold = read_score(settings[name])
+    if threshold is None:
+        raise ConfigError(f"{name} must be in [0, 1]")
+    return threshold
+
+
+def _read_budget(value: object, risk: Risk) -> BudgetSpec:
+    location = f"risk_budgets.{risk}"
+    entries = _require_fields(
+        value, ("max_cost", "max_latency_s", "max_escalations"), location
+    )
+    return BudgetSpec(
+        max_cost=_read_number(entries["max_cost"], f"{location}.max_cost"),
+        max_latency_s=_read_number(
+            entries["max_latency_s"], f"{location}.max_latency_s"
+        ),
+        max_escalations=_read_integer(
+            entries["max_escalations"], f"{location}.max_escalations", minimum=0
+        ),
+    )
+
+
+def _read_number(value: object, location: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= float_info.max
+    ):
+        raise ConfigError(f"{location} must be a finite non-negative number")
+    return float(value)
+
+
+def _read_integer(value: object, location: str, *, minimum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        raise ConfigError(f"{location} must be an integer of at least {minimum}")
+    return value
+
+
+def _read_confidence_settings(value: object) -> ConfidenceSettings:
+    entries = _require_fields(
+        value, ("weights", "thresholds", "samples", "temperature"), "confidence"
+    )
+    weights_data = _require_fields(entries["weights"], SIGNALS, "confidence.weights")
+    weights = {name: _threshold(weights_data, name) for name in SIGNALS}
+    if not any(weights.values()):
+        raise ConfigError("At least one confidence weight must be positive")
+    thresholds_data = _require_fields(
+        entries["thresholds"], RISKS, "confidence.thresholds"
+    )
+    samples = _read_integer(entries["samples"], "confidence.samples", minimum=0)
+    temperature = _read_number(entries["temperature"], "confidence.temperature")
+    if temperature > 2 or (samples and temperature == 0):
+        raise ConfigError("confidence.temperature must be in (0, 2] when sampling")
+    return ConfidenceSettings(
+        weights=weights,
+        thresholds={risk: _threshold(thresholds_data, risk) for risk in RISKS},
+        samples=samples,
+        temperature=temperature,
+    )

@@ -3,9 +3,9 @@ from dataclasses import dataclass, replace
 
 from openai.types.chat import ChatCompletionMessageParam
 
+from .._json import read_json_object, read_score
 from ..llm import LLMClient
 from ..types import NodeResult
-from ._json import read_confidence, unique_keys
 from .base import Node, question_prompt
 
 _VERDICTS = ("supports", "contradicts", "unsure")
@@ -68,15 +68,12 @@ class VerifierNode(Node):
 
 
 def _parse_verdict(text: str) -> tuple[str, float] | None:
-    try:
-        response = json.loads(text, object_pairs_hook=unique_keys)
-    except (ValueError, RecursionError):
-        return None
-    if not isinstance(response, dict) or response.keys() != {"verdict", "confidence"}:
+    response = read_json_object(text)
+    if response is None or response.keys() != {"verdict", "confidence"}:
         return None
 
     verdict = response["verdict"]
-    confidence = read_confidence(response["confidence"])
+    confidence = read_score(response["confidence"])
     if not isinstance(verdict, str) or verdict not in _VERDICTS or confidence is None:
         return None
     return verdict, confidence

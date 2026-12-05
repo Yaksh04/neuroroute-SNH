@@ -1,5 +1,10 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from .estimator import EstimatorOutput
 
 CallStatus = Literal["ok", "parse_failed", "api_error"]
 
@@ -58,6 +63,17 @@ class RunTotals:
 
 
 @dataclass
+class RunAttempt:
+    plan: ExecutionPlan
+    node_results: dict[str, NodeResult]
+    answer: str
+    confidence: float
+    signals: dict[str, float | None]
+    escalation: str | None = None
+    stop_reason: str | None = None
+
+
+@dataclass
 class RunTrace:
     query: str
     plan: ExecutionPlan
@@ -66,3 +82,9 @@ class RunTrace:
     escalations: int = 0
     final_answer: str = ""
     totals: RunTotals = field(default_factory=RunTotals)
+    records: list[CallRecord] = field(default_factory=list)
+    stop_reason: str | None = None
+    estimate: EstimatorOutput | None = None
+    attempts: list[RunAttempt] = field(default_factory=list)
+    answer_attempt: int | None = None
+    low_confidence: bool = False

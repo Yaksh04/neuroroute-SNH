@@ -3,9 +3,9 @@ from dataclasses import dataclass, replace
 
 from openai.types.chat import ChatCompletionMessageParam
 
+from .._json import read_json_object, read_score, unique_keys
 from ..llm import LLMClient
 from ..types import CallRecord, CallStatus, NodeResult
-from ._json import read_confidence, unique_keys
 from .base import Node, question_prompt
 
 _SYSTEM_PROMPT = (
@@ -26,6 +26,8 @@ class LLMNode(Node):
     tier: str
     system_prompt: str
     max_tokens: int | None = None
+    temperature: float = 0.0
+    use_cache: bool = True
 
     def run(self, inputs: dict[str, object], context: dict[str, object]) -> NodeResult:
         """Answer inputs['question'] using optional context['passages']."""
@@ -43,9 +45,10 @@ class LLMNode(Node):
             text, record = self.client.generate(
                 self.tier,
                 messages,
-                temperature=0.0,
+                temperature=self.temperature,
                 max_tokens=max_tokens,
                 json_mode=model.json_mode,
+                use_cache=self.use_cache,
             )
             if record.status == "api_error":
                 return _result([*records, record], "api_error")
@@ -107,13 +110,10 @@ def _result(
 
 
 def _parse_response(text: str, *, strict: bool) -> tuple[str, float] | None:
-    decoder = json.JSONDecoder(object_pairs_hook=unique_keys)
     if strict:
-        try:
-            return _validate_response(decoder.decode(text))
-        except (ValueError, RecursionError):
-            return None
+        return _validate_response(read_json_object(text))
 
+    decoder = json.JSONDecoder(object_pairs_hook=unique_keys)
     last_valid = None
     start = text.find("{")
     while start != -1:
@@ -134,7 +134,7 @@ def _validate_response(response: object) -> tuple[str, float] | None:
         return None
 
     answer = response["answer"]
-    confidence = read_confidence(response["confidence"])
+    confidence = read_score(response["confidence"])
     if not isinstance(answer, str) or not answer.strip() or confidence is None:
         return None
     return answer.strip(), confidence

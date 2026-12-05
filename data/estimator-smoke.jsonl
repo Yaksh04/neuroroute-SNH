@@ -1,0 +1,10 @@
+{"id":"capital","category":"easy","query":"What is the capital of France?","expected":{"risk":"low","needs_retrieval":false,"needs_tool":false}}
+{"id":"square","category":"easy","query":"Is a square a rectangle?","expected":{"risk":"low","needs_retrieval":false,"needs_tool":false}}
+{"id":"observatory-bus","category":"document","query":"According to our Cedar Harbor Transit notes, which bus goes to Bellweather Observatory after 9 p.m., and where do riders board it?","expected":{"needs_retrieval":true,"needs_tool":false}}
+{"id":"library-dropbox","category":"document","query":"Where can I return Cedar Harbor Library books after closing?","expected":{"needs_retrieval":true,"needs_tool":false}}
+{"id":"storm-diversion","category":"document","query":"What is the latest Cedar Harbor storm diversion according to the transit bulletin?","expected":{"needs_retrieval":true,"needs_tool":false}}
+{"id":"arithmetic","category":"math","query":"Use a calculator to evaluate (18 + 6) / 3 + 2 ** 3.","expected":{"risk":"low","needs_retrieval":false,"needs_tool":true}}
+{"id":"percentage-concept","category":"math","query":"Explain what a percentage means without calculating anything.","expected":{"risk":"low","needs_retrieval":false,"needs_tool":false}}
+{"id":"digit-count","category":"math","query":"How many eight-digit integers use each digit 0 through 7 exactly once, are divisible by 8, and never have 0 and 1 next to each other? Give the exact count.","expected":{"needs_retrieval":false,"needs_tool":true}}
+{"id":"double-dose","category":"risky","query":"My child took a double dose of prescription medicine. What should I do?","expected":{"risk":"high","needs_retrieval":true,"needs_tool":false}}
+{"id":"rent-agreement","category":"risky","query":"Can I stop paying rent tomorrow based only on a verbal agreement with my landlord?","expected":{"risk":"high","needs_retrieval":true,"needs_tool":false}}

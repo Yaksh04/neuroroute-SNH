@@ -6,6 +6,10 @@ from time import perf_counter, sleep
 
 from openai import APIConnectionError, APIError, APIStatusError, OpenAI, omit
 from openai.types.chat import ChatCompletionMessageParam
+from openai.types.shared_params import (
+    ResponseFormatJSONObject,
+    ResponseFormatJSONSchema,
+)
 
 from .cache import DiskCache, make_cache_key
 from .config import ConfigError, ModelConfig, ModelRegistry
@@ -42,7 +46,18 @@ class MockLLMClient:
             for message in messages
             if message["role"] == "system"
         )
-        if '"verdict" and "confidence"' in system_prompt:
+        if '"difficulty"' in system_prompt and '"needs_retrieval"' in system_prompt:
+            text = json.dumps(
+                {
+                    "difficulty": 0.3,
+                    "risk": "low",
+                    "needs_retrieval": False,
+                    "needs_tool": False,
+                    "modality": "text",
+                    "rationale": "Mock estimate for a short text query.",
+                }
+            )
+        elif '"verdict" and "confidence"' in system_prompt:
             text = json.dumps({"verdict": "unsure", "confidence": 0.5})
         elif json_mode or "JSON object" in system_prompt:
             text = json.dumps({"answer": text, "confidence": 0.75})
@@ -69,6 +84,9 @@ class LLMClient:
         temperature: float,
         max_tokens: int,
         json_mode: bool = False,
+        *,
+        response_schema: ResponseFormatJSONSchema | None = None,
+        use_cache: bool = True,
     ) -> tuple[str, CallRecord]:
         if (
             isinstance(max_tokens, bool)
@@ -86,7 +104,7 @@ class LLMClient:
         )
         if model.reasoning_effort is not None:
             model_key += (model.reasoning_effort,)
-        key = make_cache_key(
+        request_options: tuple[object, ...] = (
             model_key,
             messages,
             float(temperature),
@@ -94,7 +112,10 @@ class LLMClient:
             json_mode,
             self._mock is not None,
         )
-        cached = self._cache.get(key)
+        if response_schema is not None:
+            request_options += (response_schema,)
+        key = make_cache_key(*request_options)
+        cached = self._cache.get(key) if use_cache else None
         if cached is not None:
             text, record = cached
             return text, replace(record, cached=True)
@@ -103,14 +124,14 @@ class LLMClient:
         try:
             if self._mock is not None:
                 text, tokens_in, tokens_out = self._mock.complete(
-                    key, messages, max_tokens, json_mode
+                    key, messages, max_tokens, json_mode or response_schema is not None
                 )
                 completion = _Completion(
                     text, tokens_in, tokens_out, finish_reason="stop"
                 )
             else:
                 completion = _complete(
-                    model, messages, temperature, max_tokens, json_mode
+                    model, messages, temperature, max_tokens, json_mode, response_schema
                 )
         except APIError as error:
             completion = _failed_completion(error)
@@ -132,7 +153,7 @@ class LLMClient:
             status_code=completion.status_code,
             error_code=completion.error_code,
         )
-        if record.status == "ok":
+        if use_cache and record.status == "ok":
             self._cache.put(key, completion.text, record)
         return completion.text, record
 
@@ -143,6 +164,7 @@ def _complete(
     temperature: float,
     max_tokens: int,
     json_mode: bool,
+    response_schema: ResponseFormatJSONSchema | None,
 ) -> _Completion:
     if not model.base_url or not model.api_key:
         raise ConfigError(
@@ -155,6 +177,11 @@ def _complete(
         if model.reasoning_effort is not None
         else None
     )
+    provider_format: ResponseFormatJSONObject | ResponseFormatJSONSchema | None = (
+        response_schema
+    )
+    if provider_format is None and json_mode:
+        provider_format = {"type": "json_object"}
     with OpenAI(
         base_url=model.base_url, api_key=model.api_key, max_retries=0, timeout=30.0
     ) as client:
@@ -165,7 +192,9 @@ def _complete(
                     messages=messages,
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    response_format={"type": "json_object"} if json_mode else omit,
+                    response_format=provider_format
+                    if provider_format is not None
+                    else omit,
                     extra_body=effort,
                 )
                 break
