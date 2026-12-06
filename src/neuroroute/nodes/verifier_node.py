@@ -23,6 +23,7 @@ _SYSTEM_PROMPT = (
 class VerifierNode(Node):
     client: LLMClient
     tier: str
+    max_tokens: int | None = None
 
     def run(self, inputs: dict[str, object], context: dict[str, object]) -> NodeResult:
         """Check inputs['candidate_answer'] for the given question and passages."""
@@ -43,7 +44,7 @@ class VerifierNode(Node):
             self.tier,
             messages,
             temperature=0.0,
-            max_tokens=model.max_tokens,
+            max_tokens=model.max_tokens if self.max_tokens is None else self.max_tokens,
             json_mode=True,
         )
         parsed = None

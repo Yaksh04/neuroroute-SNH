@@ -7,6 +7,13 @@ if TYPE_CHECKING:
     from .estimator import EstimatorOutput
 
 CallStatus = Literal["ok", "parse_failed", "api_error"]
+FailureReason = Literal[
+    "length_truncated",
+    "parse_failed",
+    "low_confidence",
+    "verifier_contradicts",
+    "api_error",
+]
 
 
 @dataclass
@@ -60,6 +67,8 @@ class RunTotals:
     tokens_out: int = 0
     latency_s: float = 0.0
     cost_usd: float = 0.0
+    estimator_cost_usd: float = 0.0
+    estimator_latency_s: float = 0.0
 
 
 @dataclass
@@ -71,6 +80,9 @@ class RunAttempt:
     signals: dict[str, float | None]
     escalation: str | None = None
     stop_reason: str | None = None
+    failure_reason: FailureReason | None = None
+    next_rung: str | None = None
+    retrieval_probe_score: float | None = None
 
 
 @dataclass

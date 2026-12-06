@@ -10,7 +10,7 @@ from ._json import read_score
 from .estimator import EstimatorOutput
 from .nodes.base import Node
 from .nodes.calculator_node import CalculatorNode
-from .nodes.llm_node import build_llm_nodes
+from .nodes.llm_node import LLMNode, build_llm_nodes
 from .nodes.verifier_node import VerifierNode
 from .types import CallRecord, ExecutionPlan, NodeResult, PlanNode, RunTrace
 
@@ -66,9 +66,12 @@ def execute_plan(
         trace.records = previous_trace.records.copy()
         trace.totals = replace(previous_trace.totals)
     if estimator_output is not None:
-        trace.totals.latency_s += max(
+        cost_before = trace.totals.cost_usd
+        trace.totals.estimator_latency_s = max(
             estimator_latency_s, _record_calls(trace, estimator_output.records)
         )
+        trace.totals.estimator_cost_usd = trace.totals.cost_usd - cost_before
+        trace.totals.latency_s += trace.totals.estimator_latency_s
     root_inputs = {**(inputs or {}), "question": query}
     root_context = dict(context or {})
 
@@ -163,6 +166,9 @@ def _run_step(
     key = f"{step.type}:{tier}" if isinstance(tier, str) else step.type
     runner = nodes.get(step.id) or nodes.get(key) or nodes.get(step.type)
     if runner is not None:
+        max_tokens = step.params.get("max_tokens")
+        if isinstance(runner, (LLMNode, VerifierNode)) and isinstance(max_tokens, int):
+            runner = replace(runner, max_tokens=max_tokens)
         result = runner.run(inputs, context)
         if step.type == "sample":
             return replace(

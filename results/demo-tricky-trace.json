@@ -1,0 +1,506 @@
+{
+  "query": "How many eight-digit integers use each digit 0 through 7 exactly once, are divisible by 8, and never have 0 and 1 next to each other? Give the exact count.",
+  "plan": {
+    "nodes": [
+      {
+        "id": "retriever",
+        "type": "retriever",
+        "params": {
+          "k": 3
+        },
+        "depends_on": []
+      },
+      {
+        "id": "llm",
+        "type": "llm",
+        "params": {
+          "tier": "medium"
+        },
+        "depends_on": [
+          "retriever"
+        ]
+      },
+      {
+        "id": "verifier",
+        "type": "verifier",
+        "params": {
+          "tier": "large"
+        },
+        "depends_on": [
+          "llm",
+          "retriever"
+        ]
+      },
+      {
+        "id": "sample_1",
+        "type": "sample",
+        "params": {
+          "tier": "medium"
+        },
+        "depends_on": [
+          "llm",
+          "retriever"
+        ]
+      },
+      {
+        "id": "sample_2",
+        "type": "sample",
+        "params": {
+          "tier": "medium"
+        },
+        "depends_on": [
+          "llm",
+          "retriever"
+        ]
+      }
+    ],
+    "budget": {
+      "max_cost": 0.0027,
+      "max_latency_s": 10.8,
+      "max_escalations": 1
+    }
+  },
+  "node_results": {
+    "retriever": {
+      "output": "The public Pine Ridge trail remains open during fieldwork, but the instrument enclosure is staff-only. Visitors can observe the sensors from the marked overlook without touching or shading them.\n\nSchool groups visiting Bellweather Observatory use a separate morning field trip schedule. Teachers must reserve a weekday slot and meet their guide at the north entrance.\n\nReadings marked MAINT in the Pine Ridge archive were captured during maintenance and should be excluded from daily summaries. Valid measurements resume once the station records the READY flag.",
+      "records": [],
+      "extra": {
+        "passages": [
+          "The public Pine Ridge trail remains open during fieldwork, but the instrument enclosure is staff-only. Visitors can observe the sensors from the marked overlook without touching or shading them.",
+          "School groups visiting Bellweather Observatory use a separate morning field trip schedule. Teachers must reserve a weekday slot and meet their guide at the north entrance.",
+          "Readings marked MAINT in the Pine Ridge archive were captured during maintenance and should be excluded from daily summaries. Valid measurements resume once the station records the READY flag."
+        ],
+        "matches": [
+          [
+            "The public Pine Ridge trail remains open during fieldwork, but the instrument enclosure is staff-only. Visitors can observe the sensors from the marked overlook without touching or shading them.",
+            0.11675435304641724,
+            "pine-ridge-trail-access"
+          ],
+          [
+            "School groups visiting Bellweather Observatory use a separate morning field trip schedule. Teachers must reserve a weekday slot and meet their guide at the north entrance.",
+            0.08755653351545334,
+            "bellweather-field-trips"
+          ],
+          [
+            "Readings marked MAINT in the Pine Ridge archive were captured during maintenance and should be excluded from daily summaries. Valid measurements resume once the station records the READY flag.",
+            0.07316279411315918,
+            "pine-ridge-maintenance-flags"
+          ]
+        ]
+      },
+      "status": "ok"
+    },
+    "llm": {
+      "output": "",
+      "records": [
+        {
+          "node": "llm",
+          "model": "openai/gpt-oss-120b",
+          "tokens_in": 298,
+          "tokens_out": 1024,
+          "latency_s": 2.546927899995353,
+          "cost_usd": 0.00082538,
+          "cached": false,
+          "status": "parse_failed",
+          "finish_reason": "length",
+          "raw_failure_text": null,
+          "status_code": null,
+          "error_code": null
+        },
+        {
+          "node": "llm",
+          "model": "openai/gpt-oss-120b",
+          "tokens_in": 334,
+          "tokens_out": 1024,
+          "latency_s": 2.38382270000875,
+          "cost_usd": 0.0008372599999999999,
+          "cached": false,
+          "status": "parse_failed",
+          "finish_reason": "length",
+          "raw_failure_text": null,
+          "status_code": null,
+          "error_code": null
+        }
+      ],
+      "extra": {
+        "confidence": 0.0,
+        "json_valid": false
+      },
+      "status": "parse_failed"
+    }
+  },
+  "confidence": 0.0,
+  "escalations": 1,
+  "final_answer": "",
+  "totals": {
+    "tokens_in": 1540,
+    "tokens_out": 4373,
+    "latency_s": 10.415119599958416,
+    "cost_usd": 0.00344024
+  },
+  "records": [
+    {
+      "node": "estimator",
+      "model": "openai/gpt-oss-20b",
+      "tokens_in": 474,
+      "tokens_out": 277,
+      "latency_s": 0.7787329999846406,
+      "cost_usd": 0.0001803,
+      "cached": false,
+      "status": "ok",
+      "finish_reason": "stop",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "llm",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 199,
+      "tokens_out": 1024,
+      "latency_s": 2.2807656999793835,
+      "cost_usd": 0.00079271,
+      "cached": false,
+      "status": "parse_failed",
+      "finish_reason": "length",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "llm",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 235,
+      "tokens_out": 1024,
+      "latency_s": 2.394947200024035,
+      "cost_usd": 0.00080459,
+      "cached": false,
+      "status": "parse_failed",
+      "finish_reason": "length",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "llm",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 298,
+      "tokens_out": 1024,
+      "latency_s": 2.546927899995353,
+      "cost_usd": 0.00082538,
+      "cached": false,
+      "status": "parse_failed",
+      "finish_reason": "length",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "llm",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 334,
+      "tokens_out": 1024,
+      "latency_s": 2.38382270000875,
+      "cost_usd": 0.0008372599999999999,
+      "cached": false,
+      "status": "parse_failed",
+      "finish_reason": "length",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    }
+  ],
+  "stop_reason": "max_cost",
+  "estimate": {
+    "difficulty": 0.7,
+    "risk": "low",
+    "needs_retrieval": false,
+    "needs_tool": false,
+    "modality": "text",
+    "rationale": "The problem requires combinatorial enumeration of permutations of digits 0–7 with constraints on adjacency and divisibility by 8. It involves counting permutations that satisfy a modular condition, which is nontrivial but solvable with systematic casework or inclusion–exclusion. No external data or specialized tools are strictly required, though a calculator could aid in arithmetic. The consequence of an incorrect answer is low, as it is a purely mathematical counting question.",
+    "records": [
+      {
+        "node": "estimator",
+        "model": "openai/gpt-oss-20b",
+        "tokens_in": 474,
+        "tokens_out": 277,
+        "latency_s": 0.7787329999846406,
+        "cost_usd": 0.0001803,
+        "cached": false,
+        "status": "ok",
+        "finish_reason": "stop",
+        "raw_failure_text": null,
+        "status_code": null,
+        "error_code": null
+      }
+    ]
+  },
+  "attempts": [
+    {
+      "plan": {
+        "nodes": [
+          {
+            "id": "llm",
+            "type": "llm",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": []
+          },
+          {
+            "id": "verifier",
+            "type": "verifier",
+            "params": {
+              "tier": "large"
+            },
+            "depends_on": [
+              "llm"
+            ]
+          },
+          {
+            "id": "sample_1",
+            "type": "sample",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "llm"
+            ]
+          },
+          {
+            "id": "sample_2",
+            "type": "sample",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "llm"
+            ]
+          }
+        ],
+        "budget": {
+          "max_cost": 0.0027,
+          "max_latency_s": 10.8,
+          "max_escalations": 1
+        }
+      },
+      "node_results": {
+        "llm": {
+          "output": "",
+          "records": [
+            {
+              "node": "llm",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 199,
+              "tokens_out": 1024,
+              "latency_s": 2.2807656999793835,
+              "cost_usd": 0.00079271,
+              "cached": false,
+              "status": "parse_failed",
+              "finish_reason": "length",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            },
+            {
+              "node": "llm",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 235,
+              "tokens_out": 1024,
+              "latency_s": 2.394947200024035,
+              "cost_usd": 0.00080459,
+              "cached": false,
+              "status": "parse_failed",
+              "finish_reason": "length",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            }
+          ],
+          "extra": {
+            "confidence": 0.0,
+            "json_valid": false
+          },
+          "status": "parse_failed"
+        },
+        "verifier": {
+          "output": "",
+          "records": [],
+          "extra": {
+            "skipped": "No candidate answer"
+          },
+          "status": "parse_failed"
+        },
+        "sample_1": {
+          "output": "",
+          "records": [],
+          "extra": {
+            "skipped": "No candidate answer"
+          },
+          "status": "parse_failed"
+        },
+        "sample_2": {
+          "output": "",
+          "records": [],
+          "extra": {
+            "skipped": "No candidate answer"
+          },
+          "status": "parse_failed"
+        }
+      },
+      "answer": "",
+      "confidence": 0.0,
+      "signals": {
+        "self_reported": null,
+        "self_consistency": null,
+        "retrieval": null,
+        "verifier": null
+      },
+      "escalation": null,
+      "stop_reason": null
+    },
+    {
+      "plan": {
+        "nodes": [
+          {
+            "id": "retriever",
+            "type": "retriever",
+            "params": {
+              "k": 3
+            },
+            "depends_on": []
+          },
+          {
+            "id": "llm",
+            "type": "llm",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "retriever"
+            ]
+          },
+          {
+            "id": "verifier",
+            "type": "verifier",
+            "params": {
+              "tier": "large"
+            },
+            "depends_on": [
+              "llm",
+              "retriever"
+            ]
+          },
+          {
+            "id": "sample_1",
+            "type": "sample",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "llm",
+              "retriever"
+            ]
+          },
+          {
+            "id": "sample_2",
+            "type": "sample",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "llm",
+              "retriever"
+            ]
+          }
+        ],
+        "budget": {
+          "max_cost": 0.0027,
+          "max_latency_s": 10.8,
+          "max_escalations": 1
+        }
+      },
+      "node_results": {
+        "retriever": {
+          "output": "The public Pine Ridge trail remains open during fieldwork, but the instrument enclosure is staff-only. Visitors can observe the sensors from the marked overlook without touching or shading them.\n\nSchool groups visiting Bellweather Observatory use a separate morning field trip schedule. Teachers must reserve a weekday slot and meet their guide at the north entrance.\n\nReadings marked MAINT in the Pine Ridge archive were captured during maintenance and should be excluded from daily summaries. Valid measurements resume once the station records the READY flag.",
+          "records": [],
+          "extra": {
+            "passages": [
+              "The public Pine Ridge trail remains open during fieldwork, but the instrument enclosure is staff-only. Visitors can observe the sensors from the marked overlook without touching or shading them.",
+              "School groups visiting Bellweather Observatory use a separate morning field trip schedule. Teachers must reserve a weekday slot and meet their guide at the north entrance.",
+              "Readings marked MAINT in the Pine Ridge archive were captured during maintenance and should be excluded from daily summaries. Valid measurements resume once the station records the READY flag."
+            ],
+            "matches": [
+              [
+                "The public Pine Ridge trail remains open during fieldwork, but the instrument enclosure is staff-only. Visitors can observe the sensors from the marked overlook without touching or shading them.",
+                0.11675435304641724,
+                "pine-ridge-trail-access"
+              ],
+              [
+                "School groups visiting Bellweather Observatory use a separate morning field trip schedule. Teachers must reserve a weekday slot and meet their guide at the north entrance.",
+                0.08755653351545334,
+                "bellweather-field-trips"
+              ],
+              [
+                "Readings marked MAINT in the Pine Ridge archive were captured during maintenance and should be excluded from daily summaries. Valid measurements resume once the station records the READY flag.",
+                0.07316279411315918,
+                "pine-ridge-maintenance-flags"
+              ]
+            ]
+          },
+          "status": "ok"
+        },
+        "llm": {
+          "output": "",
+          "records": [
+            {
+              "node": "llm",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 298,
+              "tokens_out": 1024,
+              "latency_s": 2.546927899995353,
+              "cost_usd": 0.00082538,
+              "cached": false,
+              "status": "parse_failed",
+              "finish_reason": "length",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            },
+            {
+              "node": "llm",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 334,
+              "tokens_out": 1024,
+              "latency_s": 2.38382270000875,
+              "cost_usd": 0.0008372599999999999,
+              "cached": false,
+              "status": "parse_failed",
+              "finish_reason": "length",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            }
+          ],
+          "extra": {
+            "confidence": 0.0,
+            "json_valid": false
+          },
+          "status": "parse_failed"
+        }
+      },
+      "answer": "",
+      "confidence": 0.0,
+      "signals": {
+        "self_reported": null,
+        "self_consistency": null,
+        "retrieval": null,
+        "verifier": null
+      },
+      "escalation": "add_retrieval",
+      "stop_reason": "max_cost"
+    }
+  ],
+  "answer_attempt": null,
+  "low_confidence": true
+}

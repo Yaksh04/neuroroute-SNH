@@ -1,0 +1,415 @@
+{
+  "query": "Which bus goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and where do riders board it?",
+  "plan": {
+    "nodes": [
+      {
+        "id": "retriever",
+        "type": "retriever",
+        "params": {
+          "k": 3
+        },
+        "depends_on": []
+      },
+      {
+        "id": "llm",
+        "type": "llm",
+        "params": {
+          "tier": "medium"
+        },
+        "depends_on": [
+          "retriever"
+        ]
+      },
+      {
+        "id": "sample_1",
+        "type": "sample",
+        "params": {
+          "tier": "medium"
+        },
+        "depends_on": [
+          "llm",
+          "retriever"
+        ]
+      },
+      {
+        "id": "sample_2",
+        "type": "sample",
+        "params": {
+          "tier": "medium"
+        },
+        "depends_on": [
+          "llm",
+          "retriever"
+        ]
+      }
+    ],
+    "budget": {
+      "max_cost": 0.0025,
+      "max_latency_s": 10.0,
+      "max_escalations": 1
+    }
+  },
+  "node_results": {
+    "retriever": {
+      "output": "Cedar Harbor Transit runs Night Shuttle N4 to Bellweather Observatory after 9 p.m. Board at the signed bus stop on Pier 2. The N4 is the only outbound bus to the observatory at that hour and runs every 30 minutes until the last departure at 11:30 p.m.\n\nPassengers heading back from Bellweather Observatory board the return Night Shuttle N4 at the lower visitor-center loop. The last return trip leaves at 11:45 p.m. and terminates at Cedar Harbor Pier 2.\n\nWhen Shore Road is closed by a coastal storm, evening buses terminate at Harbor Gate. Cedar Harbor Transit posts diversions at all affected stops and on the departure board at Market Square.",
+      "records": [],
+      "extra": {
+        "passages": [
+          "Cedar Harbor Transit runs Night Shuttle N4 to Bellweather Observatory after 9 p.m. Board at the signed bus stop on Pier 2. The N4 is the only outbound bus to the observatory at that hour and runs every 30 minutes until the last departure at 11:30 p.m.",
+          "Passengers heading back from Bellweather Observatory board the return Night Shuttle N4 at the lower visitor-center loop. The last return trip leaves at 11:45 p.m. and terminates at Cedar Harbor Pier 2.",
+          "When Shore Road is closed by a coastal storm, evening buses terminate at Harbor Gate. Cedar Harbor Transit posts diversions at all affected stops and on the departure board at Market Square."
+        ],
+        "matches": [
+          [
+            "Cedar Harbor Transit runs Night Shuttle N4 to Bellweather Observatory after 9 p.m. Board at the signed bus stop on Pier 2. The N4 is the only outbound bus to the observatory at that hour and runs every 30 minutes until the last departure at 11:30 p.m.",
+            0.7525434494018555,
+            "cedar-transit-night-observatory"
+          ],
+          [
+            "Passengers heading back from Bellweather Observatory board the return Night Shuttle N4 at the lower visitor-center loop. The last return trip leaves at 11:45 p.m. and terminates at Cedar Harbor Pier 2.",
+            0.6639865636825562,
+            "cedar-transit-observatory-return"
+          ],
+          [
+            "When Shore Road is closed by a coastal storm, evening buses terminate at Harbor Gate. Cedar Harbor Transit posts diversions at all affected stops and on the departure board at Market Square.",
+            0.5745218992233276,
+            "cedar-transit-storm-diversion"
+          ]
+        ]
+      },
+      "status": "ok"
+    },
+    "llm": {
+      "output": "The Night Shuttle N4 goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+      "records": [
+        {
+          "node": "llm",
+          "model": "openai/gpt-oss-120b",
+          "tokens_in": 328,
+          "tokens_out": 154,
+          "latency_s": 0.7451990999979898,
+          "cost_usd": 0.00021758,
+          "cached": false,
+          "status": "ok",
+          "finish_reason": "stop",
+          "raw_failure_text": null,
+          "status_code": null,
+          "error_code": null
+        }
+      ],
+      "extra": {
+        "confidence": 0.99,
+        "json_valid": true
+      },
+      "status": "ok"
+    },
+    "sample_1": {
+      "output": "The Night Shuttle N4 runs from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+      "records": [
+        {
+          "node": "sample_1",
+          "model": "openai/gpt-oss-120b",
+          "tokens_in": 328,
+          "tokens_out": 153,
+          "latency_s": 0.9050277000060305,
+          "cost_usd": 0.00021687,
+          "cached": false,
+          "status": "ok",
+          "finish_reason": "stop",
+          "raw_failure_text": null,
+          "status_code": null,
+          "error_code": null
+        }
+      ],
+      "extra": {
+        "confidence": 0.99,
+        "json_valid": true
+      },
+      "status": "ok"
+    },
+    "sample_2": {
+      "output": "The Night Shuttle N4 goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+      "records": [
+        {
+          "node": "sample_2",
+          "model": "openai/gpt-oss-120b",
+          "tokens_in": 328,
+          "tokens_out": 153,
+          "latency_s": 0.7675464000203647,
+          "cost_usd": 0.00021687,
+          "cached": false,
+          "status": "ok",
+          "finish_reason": "stop",
+          "raw_failure_text": null,
+          "status_code": null,
+          "error_code": null
+        }
+      ],
+      "extra": {
+        "confidence": 0.99,
+        "json_valid": true
+      },
+      "status": "ok"
+    }
+  },
+  "confidence": 0.8403912999079778,
+  "escalations": 0,
+  "final_answer": "The Night Shuttle N4 goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+  "totals": {
+    "tokens_in": 1440,
+    "tokens_out": 674,
+    "latency_s": 3.258486000006087,
+    "cost_usd": 0.0008058799999999999
+  },
+  "records": [
+    {
+      "node": "estimator",
+      "model": "openai/gpt-oss-20b",
+      "tokens_in": 456,
+      "tokens_out": 214,
+      "latency_s": 0.7483036000048742,
+      "cost_usd": 0.00015455999999999998,
+      "cached": false,
+      "status": "ok",
+      "finish_reason": "stop",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "llm",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 328,
+      "tokens_out": 154,
+      "latency_s": 0.7451990999979898,
+      "cost_usd": 0.00021758,
+      "cached": false,
+      "status": "ok",
+      "finish_reason": "stop",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "sample_1",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 328,
+      "tokens_out": 153,
+      "latency_s": 0.9050277000060305,
+      "cost_usd": 0.00021687,
+      "cached": false,
+      "status": "ok",
+      "finish_reason": "stop",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    },
+    {
+      "node": "sample_2",
+      "model": "openai/gpt-oss-120b",
+      "tokens_in": 328,
+      "tokens_out": 153,
+      "latency_s": 0.7675464000203647,
+      "cost_usd": 0.00021687,
+      "cached": false,
+      "status": "ok",
+      "finish_reason": "stop",
+      "raw_failure_text": null,
+      "status_code": null,
+      "error_code": null
+    }
+  ],
+  "stop_reason": "confidence_threshold",
+  "estimate": {
+    "difficulty": 0.5,
+    "risk": "low",
+    "needs_retrieval": true,
+    "needs_tool": false,
+    "modality": "text",
+    "rationale": "The question asks for specific transit information (bus route and boarding location) that is not known from general knowledge and requires up-to-date schedule data. It is a lookup task, so retrieval of current transit data is necessary. No calculation or external tool is needed.",
+    "records": [
+      {
+        "node": "estimator",
+        "model": "openai/gpt-oss-20b",
+        "tokens_in": 456,
+        "tokens_out": 214,
+        "latency_s": 0.7483036000048742,
+        "cost_usd": 0.00015455999999999998,
+        "cached": false,
+        "status": "ok",
+        "finish_reason": "stop",
+        "raw_failure_text": null,
+        "status_code": null,
+        "error_code": null
+      }
+    ]
+  },
+  "attempts": [
+    {
+      "plan": {
+        "nodes": [
+          {
+            "id": "retriever",
+            "type": "retriever",
+            "params": {
+              "k": 3
+            },
+            "depends_on": []
+          },
+          {
+            "id": "llm",
+            "type": "llm",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "retriever"
+            ]
+          },
+          {
+            "id": "sample_1",
+            "type": "sample",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "llm",
+              "retriever"
+            ]
+          },
+          {
+            "id": "sample_2",
+            "type": "sample",
+            "params": {
+              "tier": "medium"
+            },
+            "depends_on": [
+              "llm",
+              "retriever"
+            ]
+          }
+        ],
+        "budget": {
+          "max_cost": 0.0025,
+          "max_latency_s": 10.0,
+          "max_escalations": 1
+        }
+      },
+      "node_results": {
+        "retriever": {
+          "output": "Cedar Harbor Transit runs Night Shuttle N4 to Bellweather Observatory after 9 p.m. Board at the signed bus stop on Pier 2. The N4 is the only outbound bus to the observatory at that hour and runs every 30 minutes until the last departure at 11:30 p.m.\n\nPassengers heading back from Bellweather Observatory board the return Night Shuttle N4 at the lower visitor-center loop. The last return trip leaves at 11:45 p.m. and terminates at Cedar Harbor Pier 2.\n\nWhen Shore Road is closed by a coastal storm, evening buses terminate at Harbor Gate. Cedar Harbor Transit posts diversions at all affected stops and on the departure board at Market Square.",
+          "records": [],
+          "extra": {
+            "passages": [
+              "Cedar Harbor Transit runs Night Shuttle N4 to Bellweather Observatory after 9 p.m. Board at the signed bus stop on Pier 2. The N4 is the only outbound bus to the observatory at that hour and runs every 30 minutes until the last departure at 11:30 p.m.",
+              "Passengers heading back from Bellweather Observatory board the return Night Shuttle N4 at the lower visitor-center loop. The last return trip leaves at 11:45 p.m. and terminates at Cedar Harbor Pier 2.",
+              "When Shore Road is closed by a coastal storm, evening buses terminate at Harbor Gate. Cedar Harbor Transit posts diversions at all affected stops and on the departure board at Market Square."
+            ],
+            "matches": [
+              [
+                "Cedar Harbor Transit runs Night Shuttle N4 to Bellweather Observatory after 9 p.m. Board at the signed bus stop on Pier 2. The N4 is the only outbound bus to the observatory at that hour and runs every 30 minutes until the last departure at 11:30 p.m.",
+                0.7525434494018555,
+                "cedar-transit-night-observatory"
+              ],
+              [
+                "Passengers heading back from Bellweather Observatory board the return Night Shuttle N4 at the lower visitor-center loop. The last return trip leaves at 11:45 p.m. and terminates at Cedar Harbor Pier 2.",
+                0.6639865636825562,
+                "cedar-transit-observatory-return"
+              ],
+              [
+                "When Shore Road is closed by a coastal storm, evening buses terminate at Harbor Gate. Cedar Harbor Transit posts diversions at all affected stops and on the departure board at Market Square.",
+                0.5745218992233276,
+                "cedar-transit-storm-diversion"
+              ]
+            ]
+          },
+          "status": "ok"
+        },
+        "llm": {
+          "output": "The Night Shuttle N4 goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+          "records": [
+            {
+              "node": "llm",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 328,
+              "tokens_out": 154,
+              "latency_s": 0.7451990999979898,
+              "cost_usd": 0.00021758,
+              "cached": false,
+              "status": "ok",
+              "finish_reason": "stop",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            }
+          ],
+          "extra": {
+            "confidence": 0.99,
+            "json_valid": true
+          },
+          "status": "ok"
+        },
+        "sample_1": {
+          "output": "The Night Shuttle N4 runs from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+          "records": [
+            {
+              "node": "sample_1",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 328,
+              "tokens_out": 153,
+              "latency_s": 0.9050277000060305,
+              "cost_usd": 0.00021687,
+              "cached": false,
+              "status": "ok",
+              "finish_reason": "stop",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            }
+          ],
+          "extra": {
+            "confidence": 0.99,
+            "json_valid": true
+          },
+          "status": "ok"
+        },
+        "sample_2": {
+          "output": "The Night Shuttle N4 goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+          "records": [
+            {
+              "node": "sample_2",
+              "model": "openai/gpt-oss-120b",
+              "tokens_in": 328,
+              "tokens_out": 153,
+              "latency_s": 0.7675464000203647,
+              "cost_usd": 0.00021687,
+              "cached": false,
+              "status": "ok",
+              "finish_reason": "stop",
+              "raw_failure_text": null,
+              "status_code": null,
+              "error_code": null
+            }
+          ],
+          "extra": {
+            "confidence": 0.99,
+            "json_valid": true
+          },
+          "status": "ok"
+        }
+      },
+      "answer": "The Night Shuttle N4 goes from Cedar Harbor to Bellweather Observatory after 9 p.m., and riders board it at the signed bus stop on Pier 2.",
+      "confidence": 0.8403912999079778,
+      "signals": {
+        "self_reported": 0.99,
+        "self_consistency": 0.5,
+        "retrieval": 0.7525434494018555,
+        "verifier": null
+      },
+      "escalation": null,
+      "stop_reason": "confidence_threshold"
+    }
+  ],
+  "answer_attempt": 0,
+  "low_confidence": false
+}

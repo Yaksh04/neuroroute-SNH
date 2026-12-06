@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from math import ceil
 from time import perf_counter
 
 from .confidence import (
@@ -7,6 +8,7 @@ from .confidence import (
     collect_signals,
     combine_confidence,
     normalize_answer,
+    retrieval_score,
 )
 from .config import ConfigError, load_config
 from .estimator import Estimator, EstimatorOutput
@@ -15,10 +17,18 @@ from .executor import PassageRetriever, build_execution_nodes, execute_plan
 from .llm import LLMClient
 from .nodes.base import Node
 from .planner import PlannerSettings, generate_plan, load_settings
-from .types import ExecutionPlan, PlanNode, RunAttempt, RunTrace
+from .types import (
+    ExecutionPlan,
+    FailureReason,
+    NodeResult,
+    PlanNode,
+    RunAttempt,
+    RunTrace,
+)
 
 _NEXT_TIER = {"small": "medium", "medium": "large"}
 _BUDGET_STOPS = ("max_cost", "max_latency_s")
+_TOKEN_FAILURES = ("length_truncated", "parse_failed")
 
 
 @dataclass
@@ -31,6 +41,19 @@ class _LocalRetriever:
 
             self.index = Retriever.load()
         return self.index.retrieve(query, k=k)
+
+
+@dataclass(frozen=True)
+class _ProbedRetrieval:
+    node: Node
+    question: str
+    k: int
+    result: NodeResult
+
+    def run(self, inputs: dict[str, object], context: dict[str, object]) -> NodeResult:
+        if inputs.get("question") == self.question and inputs.get("k") == self.k:
+            return self.result
+        return self.node.run(inputs, context)
 
 
 @dataclass(frozen=True)
@@ -78,6 +101,7 @@ class Orchestrator:
         trace = None
         escalation = None
         prior_answer = ""
+        probe = None
 
         while True:
             trace = execute_plan(
@@ -91,19 +115,50 @@ class Orchestrator:
                 previous_trace=trace,
             )
             attempt = score_attempt(trace, confidence, escalation)
+            attempt.failure_reason, failed_node = _classify_failure(attempt, threshold)
             answer_key = normalize_answer(attempt.answer)
             if answer_key:
-                candidates[answer_key] = len(attempts)
+                previous = candidates.get(answer_key)
+                if previous is None or _answer_rank(attempt) >= _answer_rank(
+                    attempts[previous]
+                ):
+                    candidates[answer_key] = len(attempts)
             attempts.append(attempt)
 
             reason = _stop_reason(trace, attempt, threshold, prior_answer)
             if reason is not None:
                 break
-            next_plan = _escalate(plan, estimate, self.settings)
+            add_retrieval = False
+            if attempt.failure_reason == "low_confidence" and "retriever" not in {
+                step.type for step in plan.nodes
+            }:
+                if not estimate.needs_retrieval and probe is None:
+                    probe = _probe_retrieval(trace, nodes, self.settings.retrieval_k)
+                if probe is not None:
+                    attempt.retrieval_probe_score = retrieval_score(probe.result)
+                if trace.stop_reason is not None:
+                    reason = trace.stop_reason
+                    break
+                score = attempt.retrieval_probe_score
+                add_retrieval = estimate.needs_retrieval or (
+                    score is not None and score > self.settings.retrieval_min_score
+                )
+            next_plan = _escalate(
+                plan,
+                estimate,
+                self.settings,
+                self.client,
+                attempt.failure_reason,
+                failed_node=failed_node,
+                add_retrieval=add_retrieval,
+            )
             if next_plan is None:
                 reason = "no_escalation_available"
                 break
             plan, escalation = next_plan
+            attempt.next_rung = escalation
+            if add_retrieval and probe is not None:
+                nodes["retriever"] = probe
             prior_answer = answer_key
 
         attempt.stop_reason = reason
@@ -112,7 +167,7 @@ class Orchestrator:
         trace.estimate = estimate
         trace.answer_attempt = max(
             candidates.values(),
-            key=lambda index: attempts[index].confidence,
+            key=lambda index: _answer_rank(attempts[index]),
             default=None,
         )
         best = (
@@ -122,7 +177,8 @@ class Orchestrator:
         trace.confidence = best.confidence if best is not None else 0.0
         trace.low_confidence = (
             reason in _BUDGET_STOPS
-            or not trace.final_answer
+            or best is None
+            or best.failure_reason is not None
             or trace.confidence < threshold
         )
         return trace
@@ -156,13 +212,71 @@ def _stop_reason(
 ) -> str | None:
     if trace.stop_reason is not None:
         return trace.stop_reason
-    if attempt.answer and attempt.confidence >= threshold:
+    if (
+        attempt.answer
+        and attempt.failure_reason is None
+        and attempt.confidence >= threshold
+    ):
         return "confidence_threshold"
-    if prior_answer and normalize_answer(attempt.answer) == prior_answer:
+    if (
+        attempt.failure_reason == "low_confidence"
+        and prior_answer
+        and normalize_answer(attempt.answer) == prior_answer
+    ):
         return "unchanged_answer"
     if trace.escalations >= trace.plan.budget.max_escalations:
         return "max_escalations"
     return None
+
+
+def _classify_failure(
+    attempt: RunAttempt, threshold: float
+) -> tuple[FailureReason | None, str | None]:
+    for node_id in ("llm", "verifier"):
+        result = attempt.node_results.get(node_id)
+        if result is None or result.extra.get("skipped"):
+            continue
+        if result.status == "api_error":
+            return "api_error", node_id
+        if result.records and result.records[-1].finish_reason == "length":
+            return "length_truncated", node_id
+        if result.status == "parse_failed":
+            if any(record.finish_reason == "length" for record in result.records):
+                return "length_truncated", node_id
+            return "parse_failed", node_id
+        if (
+            node_id == "verifier"
+            and result.extra.get("verdict", result.output) == "contradicts"
+        ):
+            return "verifier_contradicts", node_id
+    if "llm" in attempt.node_results and (
+        not attempt.answer or attempt.confidence < threshold
+    ):
+        return "low_confidence", None
+    return None, None
+
+
+def _answer_rank(attempt: RunAttempt) -> tuple[bool, float]:
+    return attempt.failure_reason in (None, "low_confidence"), attempt.confidence
+
+
+def _probe_retrieval(
+    trace: RunTrace, nodes: dict[str, Node], k: int
+) -> _ProbedRetrieval:
+    query = trace.query
+    asr = trace.node_results.get("asr")
+    if asr is not None and asr.status == "ok" and asr.output.strip():
+        query = asr.output
+    probe_plan = ExecutionPlan(
+        [PlanNode("retriever", "retriever", {"k": k})], trace.plan.budget
+    )
+    probe = execute_plan(
+        probe_plan, query, nodes, escalations=trace.escalations, previous_trace=trace
+    )
+    trace.totals, trace.stop_reason = probe.totals, probe.stop_reason
+    return _ProbedRetrieval(
+        nodes["retriever"], query, k, probe.node_results["retriever"]
+    )
 
 
 def _with_samples(plan: ExecutionPlan, count: int) -> ExecutionPlan:
@@ -182,19 +296,45 @@ def _with_samples(plan: ExecutionPlan, count: int) -> ExecutionPlan:
 
 
 def _escalate(
-    plan: ExecutionPlan, estimate: EstimatorOutput, settings: PlannerSettings
+    plan: ExecutionPlan,
+    estimate: EstimatorOutput,
+    settings: PlannerSettings,
+    client: LLMClient,
+    failure: FailureReason | None,
+    *,
+    failed_node: str | None,
+    add_retrieval: bool,
 ) -> tuple[ExecutionPlan, str] | None:
-    kinds = {step.type for step in plan.nodes}
-    tier = str(next(step.params["tier"] for step in plan.nodes if step.type == "llm"))
-    retrieval = "retriever" in kinds
-    verify = "verifier" in kinds
-    if not retrieval:
-        retrieval, action = True, "add_retrieval"
+    if failure is None:
+        return None
+    steps = {step.id: step for step in plan.nodes}
+    if failure in _TOKEN_FAILURES and failed_node is not None:
+        step = steps[failed_node]
+        if "max_tokens" not in step.params:
+            model = client.get_model(str(step.params["tier"]))
+            cap = ceil(model.max_tokens * settings.retry_max_tokens_multiplier)
+            raised = replace(step, params={**step.params, "max_tokens": cap})
+            return replace(
+                plan,
+                nodes=[raised if node.id == step.id else node for node in plan.nodes],
+            ), "increase_max_tokens"
+
+    tier = str(steps["llm"].params["tier"])
+    if add_retrieval:
+        action = "add_retrieval"
     elif tier in _NEXT_TIER:
         tier, action = _NEXT_TIER[tier], "upgrade_model"
-    elif not verify:
-        verify, action = True, "add_verifier"
     else:
         return None
-    revised = replace(estimate, needs_retrieval=retrieval)
-    return generate_plan(revised, settings, tier=tier, verify=verify), action
+    revised = replace(estimate, needs_retrieval=add_retrieval or "retriever" in steps)
+    next_plan = generate_plan(revised, settings, tier=tier, verify="verifier" in steps)
+    # Keep a raised cap on nodes that keep their tier. A new tier starts at its own cap.
+    for node in next_plan.nodes:
+        previous = steps.get(node.id)
+        if (
+            previous is not None
+            and "max_tokens" in previous.params
+            and previous.params.get("tier") == node.params.get("tier")
+        ):
+            node.params["max_tokens"] = previous.params["max_tokens"]
+    return next_plan, action

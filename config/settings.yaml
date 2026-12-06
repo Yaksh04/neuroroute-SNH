@@ -3,6 +3,8 @@ large_min_difficulty: 0.75
 verifier_min_difficulty: 0.65
 verifier_tier: large
 retrieval_k: 3
+retry_max_tokens_multiplier: 2.0
+retrieval_min_score: 0.45
 # Multiply the risk tier's cost and latency caps by 1 + scale * difficulty.
 difficulty_budget_scale: 0.5
 confidence:

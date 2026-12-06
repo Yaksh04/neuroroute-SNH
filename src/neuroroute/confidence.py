@@ -65,28 +65,27 @@ def collect_signals(trace: RunTrace) -> ConfidenceSignals:
     return ConfidenceSignals(
         self_reported=read_score(answer.extra.get("confidence")),
         self_consistency=agreement,
-        retrieval=_retrieval_signal(trace.node_results.get("retriever")),
+        retrieval=retrieval_score(trace.node_results.get("retriever")),
         verifier=_verifier_signal(trace.node_results.get("verifier")),
     )
 
 
-def _retrieval_signal(result: NodeResult | None) -> float | None:
+def retrieval_score(result: NodeResult | None) -> float | None:
     if result is None or result.status != "ok":
         return None
     matches = result.extra.get("matches")
     if not isinstance(matches, (list, tuple)) or not matches:
         return None
-    first = matches[0]
-    if not isinstance(first, (list, tuple)) or len(first) < 2:
-        return None
-    score = first[1]
-    if (
-        isinstance(score, bool)
-        or not isinstance(score, (int, float))
-        or not isfinite(score)
-    ):
-        return None
-    return min(1.0, max(0.0, score))
+    scores = [
+        min(1.0, max(0.0, match[1]))
+        for match in matches
+        if isinstance(match, (list, tuple))
+        and len(match) >= 2
+        and isinstance(match[1], (int, float))
+        and not isinstance(match[1], bool)
+        and isfinite(match[1])
+    ]
+    return max(scores, default=None)
 
 
 def _verifier_signal(result: NodeResult | None) -> float | None:

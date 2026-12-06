@@ -117,12 +117,17 @@ def test_format_plan_includes_vision_placeholder(settings: PlannerSettings) -> N
 def test_settings_file_controls_thresholds(tmp_path: Path) -> None:
     raw = yaml.safe_load(Path("config/settings.yaml").read_text(encoding="utf-8"))
     raw["medium_min_difficulty"] = 0.1
+    raw["retry_max_tokens_multiplier"] = 1.75
+    raw["retrieval_min_score"] = 0.25
     path = tmp_path / "settings.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
 
-    plan = generate_plan(_EASY, load_settings(path))
+    settings = load_settings(path)
+    plan = generate_plan(_EASY, settings)
 
     assert plan.nodes[0].params == {"tier": "medium"}
+    assert settings.retry_max_tokens_multiplier == 1.75
+    assert settings.retrieval_min_score == 0.25
     raw["risk_budgets"]["low"]["max_escalations"] = True
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ConfigError, match=r"risk_budgets\.low\.max_escalations"):

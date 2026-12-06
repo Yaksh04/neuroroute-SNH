@@ -21,6 +21,8 @@ _SETTINGS_FIELDS = (
     "difficulty_budget_scale",
     "risk_budgets",
 )
+_DEFAULT_RETRY_MULTIPLIER = 2.0
+_DEFAULT_RETRIEVAL_MIN_SCORE = 0.45
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,8 @@ class PlannerSettings:
     difficulty_budget_scale: float
     risk_budgets: dict[Risk, BudgetSpec]
     confidence: ConfidenceSettings | None = None
+    retry_max_tokens_multiplier: float = _DEFAULT_RETRY_MULTIPLIER
+    retrieval_min_score: float = _DEFAULT_RETRIEVAL_MIN_SCORE
 
 
 def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
@@ -41,8 +45,16 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
     except (OSError, UnicodeError, yaml.YAMLError) as error:
         raise ConfigError(f"Could not load planner settings at {path}") from error
     settings = _require_fields(
-        document, _SETTINGS_FIELDS, "planner settings", ("confidence",)
+        document,
+        _SETTINGS_FIELDS,
+        "planner settings",
+        ("confidence", "retry_max_tokens_multiplier", "retrieval_min_score"),
     )
+    settings = {
+        "retry_max_tokens_multiplier": _DEFAULT_RETRY_MULTIPLIER,
+        "retrieval_min_score": _DEFAULT_RETRIEVAL_MIN_SCORE,
+        **settings,
+    }
     medium = _threshold(settings, "medium_min_difficulty")
     large = _threshold(settings, "large_min_difficulty")
     if medium >= large:
@@ -55,6 +67,11 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
     ):
         raise ConfigError("verifier_tier must be small, medium, or large")
     risk_budgets = _require_fields(settings["risk_budgets"], RISKS, "risk_budgets")
+    retry_multiplier = _read_number(
+        settings["retry_max_tokens_multiplier"], "retry_max_tokens_multiplier"
+    )
+    if retry_multiplier <= 1:
+        raise ConfigError("retry_max_tokens_multiplier must be greater than 1")
     return PlannerSettings(
         medium_min_difficulty=medium,
         large_min_difficulty=large,
@@ -68,6 +85,8 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
         confidence=_read_confidence_settings(settings["confidence"])
         if "confidence" in settings
         else None,
+        retry_max_tokens_multiplier=retry_multiplier,
+        retrieval_min_score=_threshold(settings, "retrieval_min_score"),
     )
 
 

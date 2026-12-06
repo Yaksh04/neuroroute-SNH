@@ -1,11 +1,15 @@
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from math import ceil
 from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import pytest
+from openai import BadRequestError
 
+from neuroroute import executor
 from neuroroute.baselines import run_always_large, run_always_small, run_fixed_pipeline
 from neuroroute.cache import DiskCache
 from neuroroute.config import ModelConfig, ModelRegistry
@@ -57,10 +61,23 @@ def _answer(text: str, confidence: float, tokens: int = 10) -> tuple[str, int, i
 
 
 def _mock_replies(
-    monkeypatch: pytest.MonkeyPatch, *replies: tuple[str, int, int]
-) -> None:
+    monkeypatch: pytest.MonkeyPatch, *replies: tuple[str, int, int] | BadRequestError
+) -> Mock:
     responses = iter(replies)
-    monkeypatch.setattr(MockLLMClient, "complete", lambda *_args: next(responses))
+    complete = Mock(side_effect=responses)
+    monkeypatch.setattr(MockLLMClient, "complete", complete)
+    return complete
+
+
+def _provider_error(code: str, *, truncated: bool = False) -> BadRequestError:
+    details = {"code": code, "failed_generation": '{"answer":"cut off'}
+    payload: dict[str, object] = {"error": details}
+    if truncated:
+        payload["finish_reason"] = "length"
+    response = httpx.Response(
+        400, json=payload, request=httpx.Request("POST", "https://provider.invalid/v1")
+    )
+    return BadRequestError("simulated failure", response=response, body=details)
 
 
 def test_stops_at_risk_threshold_and_counts_estimator(
@@ -76,9 +93,163 @@ def test_stops_at_risk_threshold_and_counts_estimator(
     assert [call.node for call in trace.records] == ["estimator", "llm"]
     assert trace.totals.cost_usd == pytest.approx(0.00013)
     assert trace.totals.latency_s >= 0.2
+    assert trace.totals.estimator_cost_usd == pytest.approx(0.0001)
+    assert trace.totals.estimator_latency_s == pytest.approx(0.2)
+    assert trace.attempts[0].failure_reason is None
 
 
-def test_escalates_retrieval_then_tiers_then_verifier(
+def test_low_confidence_adds_relevant_retrieval_only_once(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    complete = _mock_replies(
+        monkeypatch,
+        _answer("First", 0.2),
+        _answer("Second", 0.3),
+        _answer("Third", 0.95),
+    )
+    trace = runtime.run_query("A question needing relevant passages")
+
+    assert trace.stop_reason == "confidence_threshold"
+    assert trace.final_answer == "Third" and trace.escalations == 2
+    assert [attempt.escalation for attempt in trace.attempts] == [
+        None,
+        "add_retrieval",
+        "upgrade_model",
+    ]
+    assert [attempt.next_rung for attempt in trace.attempts] == [
+        "add_retrieval",
+        "upgrade_model",
+        None,
+    ]
+    assert [attempt.failure_reason for attempt in trace.attempts] == [
+        "low_confidence",
+        "low_confidence",
+        None,
+    ]
+    assert all(
+        list(attempt.node_results) == ["retriever", "llm"]
+        for attempt in trace.attempts[1:]
+    )
+    assert trace.attempts[0].retrieval_probe_score == pytest.approx(0.7)
+    assert "Evidence" in complete.call_args_list[1].args[1][-1]["content"]
+    runtime.retriever.retrieve.assert_called_once()
+    assert trace.totals.estimator_cost_usd == pytest.approx(0.0001)
+    assert trace.totals.estimator_latency_s == pytest.approx(0.2)
+    assert trace.totals.cost_usd == pytest.approx(0.00019)
+
+
+@pytest.mark.parametrize("score", [0.1, 0.45, None])
+def test_low_confidence_skips_irrelevant_retrieval(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch, score: float | None
+) -> None:
+    runtime.retriever.retrieve.return_value = (
+        [] if score is None else [("Irrelevant", score, "doc")]
+    )
+    _mock_replies(
+        monkeypatch,
+        _answer("First", 0.2),
+        _answer("Second", 0.3),
+        _answer("Third", 0.95),
+    )
+    trace = runtime.run_query("A question without relevant passages")
+
+    assert trace.attempts[0].retrieval_probe_score == score
+    assert [attempt.next_rung for attempt in trace.attempts] == [
+        "upgrade_model",
+        "upgrade_model",
+        None,
+    ]
+    assert all("retriever" not in attempt.node_results for attempt in trace.attempts)
+    assert trace.node_results["llm"].records[0].model == "test-large"
+    runtime.retriever.retrieve.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["length_truncated", "parse_failed"])
+def test_token_failure_raises_cap_once_per_tier_then_upgrades(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    runtime = replace(
+        runtime, settings=replace(runtime.settings, retry_max_tokens_multiplier=1.5)
+    )
+    error = _provider_error(
+        "json_validate_failed", truncated=failure == "length_truncated"
+    )
+    complete = _mock_replies(monkeypatch, *([error] * 8), _answer("Recovered", 0.95))
+    trace = runtime.run_query("A question that needs more output tokens")
+
+    default_cap = runtime.client.get_model("small").max_tokens
+    raised_cap = ceil(default_cap * 1.5)
+    assert [call.args[2] for call in complete.call_args_list] == [
+        default_cap,
+        default_cap,
+        raised_cap,
+        raised_cap,
+        default_cap,
+        default_cap,
+        raised_cap,
+        raised_cap,
+        default_cap,
+    ]
+    assert [attempt.failure_reason for attempt in trace.attempts] == [failure] * 4 + [
+        None
+    ]
+    assert [attempt.next_rung for attempt in trace.attempts] == [
+        "increase_max_tokens",
+        "upgrade_model",
+        "increase_max_tokens",
+        "upgrade_model",
+        None,
+    ]
+    assert [
+        attempt.node_results["llm"].records[0].model for attempt in trace.attempts
+    ] == ["test-small", "test-small", "test-medium", "test-medium", "test-large"]
+    assert (
+        trace.final_answer == "Recovered"
+        and trace.stop_reason == "confidence_threshold"
+    )
+    runtime.retriever.retrieve.assert_not_called()
+
+
+def test_api_error_upgrades_directly(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _mock_replies(
+        monkeypatch,
+        _provider_error("invalid_request_error"),
+        _answer("Recovered", 0.95),
+    )
+    trace = runtime.run_query("A question with a provider error")
+
+    assert trace.attempts[0].failure_reason == "api_error"
+    assert trace.attempts[0].next_rung == "upgrade_model"
+    assert trace.node_results["llm"].records[0].model == "test-medium"
+    assert trace.final_answer == "Recovered"
+    runtime.retriever.retrieve.assert_not_called()
+
+
+def test_verifier_parse_failure_raises_the_verifiers_cap(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = replace(
+        runtime, settings=replace(runtime.settings, verifier_min_difficulty=0.1)
+    )
+    complete = _mock_replies(
+        monkeypatch,
+        _answer("Correct", 0.9),
+        _provider_error("json_validate_failed"),
+        ('{"verdict":"supports","confidence":1}', 10, 10),
+    )
+    trace = runtime.run_query("Check an answer with the verifier")
+
+    assert trace.attempts[0].failure_reason == "parse_failed"
+    assert trace.attempts[0].next_rung == "increase_max_tokens"
+    cap = runtime.client.get_model("large").max_tokens
+    assert [call.args[2] for call in complete.call_args_list[1:]] == [cap, cap * 2]
+    assert trace.node_results["llm"].records[0].cached
+    assert trace.stop_reason == "confidence_threshold"
+
+
+def test_verifier_contradiction_upgrades_even_above_threshold(
     runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = runtime.settings
@@ -87,43 +258,29 @@ def test_escalates_retrieval_then_tiers_then_verifier(
         runtime,
         settings=replace(
             settings,
+            verifier_min_difficulty=0.1,
             confidence=replace(
                 settings.confidence,
-                thresholds={**settings.confidence.thresholds, "low": 0.95},
+                thresholds={**settings.confidence.thresholds, "low": 0.4},
             ),
         ),
     )
     _mock_replies(
         monkeypatch,
-        _answer("First", 0.2),
-        _answer("Second", 0.3),
-        _answer("Third", 0.4),
-        _answer("Fourth", 1.0),
+        _answer("Wrong", 1.0),
+        ('{"verdict":"contradicts","confidence":1}', 10, 10),
+        _answer("Correct", 0.75),
         ('{"verdict":"supports","confidence":1}', 10, 10),
     )
-    trace = runtime.run_query("A question needing correction")
+    trace = runtime.run_query("A question with a contradicted answer")
 
+    assert trace.attempts[0].confidence > 0.4
+    assert trace.attempts[0].failure_reason == "verifier_contradicts"
+    assert trace.attempts[0].next_rung == "upgrade_model"
     assert trace.stop_reason == "confidence_threshold"
-    assert trace.final_answer == "Fourth" and trace.escalations == 4
-    assert [attempt.escalation for attempt in trace.attempts] == [
-        None,
-        "add_retrieval",
-        "upgrade_model",
-        "upgrade_model",
-        "add_verifier",
-    ]
-    assert [
-        attempt.node_results["llm"].records[0].model for attempt in trace.attempts
-    ] == [
-        "test-small",
-        "test-small",
-        "test-medium",
-        "test-large",
-        "test-large",
-    ]
-    assert trace.attempts[-1].signals["verifier"] == 1.0
-    assert trace.attempts[-1].node_results["llm"].records[0].cached
-    assert trace.totals.cost_usd == pytest.approx(0.00025)
+    assert trace.node_results["llm"].records[0].model == "test-medium"
+    assert trace.final_answer == "Correct"
+    runtime.retriever.retrieve.assert_not_called()
 
 
 def test_budget_exhaustion_returns_earlier_best_answer_as_low_confidence(
@@ -166,6 +323,28 @@ def test_estimator_latency_can_exhaust_budget_before_generation(
     assert trace.stop_reason == "max_latency_s"
     assert trace.low_confidence and trace.final_answer == ""
     assert [record.node for record in trace.records] == ["estimator"]
+
+
+def test_retrieval_probe_can_exhaust_latency_budget(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = runtime.settings
+    runtime = replace(
+        runtime,
+        settings=replace(
+            settings,
+            risk_budgets={**settings.risk_budgets, "low": BudgetSpec(0.01, 0.5, 4)},
+        ),
+    )
+    times = iter((0.0, 0.01, 1.0, 2.0))
+    monkeypatch.setattr(executor, "perf_counter", lambda: next(times))
+    _mock_replies(monkeypatch, _answer("Best so far", 0.2))
+    trace = runtime.run_query("A question that could use relevant passages")
+
+    assert trace.stop_reason == "max_latency_s"
+    assert trace.escalations == 0 and trace.final_answer == "Best so far"
+    assert trace.attempts[0].next_rung is None and trace.low_confidence
+    assert trace.totals.latency_s >= 1.2
 
 
 def test_stops_when_escalation_does_not_change_the_answer(
@@ -262,3 +441,4 @@ def test_fixed_baselines_use_the_same_accounting(
     assert trace.estimate is None
     assert [record.model for record in trace.records] == [model]
     assert trace.totals.cost_usd == pytest.approx(0.00003)
+    assert trace.totals.estimator_cost_usd == trace.totals.estimator_latency_s == 0.0
