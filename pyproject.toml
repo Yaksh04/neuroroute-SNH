@@ -8,6 +8,7 @@ version = "0.1.0"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "faiss-cpu",
+    "matplotlib",
     "numpy",
     "openai>=2,<3",
     "PyYAML",

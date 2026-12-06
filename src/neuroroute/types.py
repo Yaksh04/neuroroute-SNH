@@ -72,6 +72,15 @@ class RunTotals:
 
 
 @dataclass
+class NodeMetrics:
+    node: str
+    attempt: int
+    cost_usd: float
+    latency_s: float
+    cached: bool
+
+
+@dataclass
 class RunAttempt:
     plan: ExecutionPlan
     node_results: dict[str, NodeResult]
@@ -100,3 +109,4 @@ class RunTrace:
     attempts: list[RunAttempt] = field(default_factory=list)
     answer_attempt: int | None = None
     low_confidence: bool = False
+    node_metrics: list[NodeMetrics] = field(default_factory=list)

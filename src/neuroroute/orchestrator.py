@@ -274,6 +274,7 @@ def _probe_retrieval(
         probe_plan, query, nodes, escalations=trace.escalations, previous_trace=trace
     )
     trace.totals, trace.stop_reason = probe.totals, probe.stop_reason
+    trace.node_metrics = probe.node_metrics
     return _ProbedRetrieval(
         nodes["retriever"], query, k, probe.node_results["retriever"]
     )

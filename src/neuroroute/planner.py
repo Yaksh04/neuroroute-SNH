@@ -37,6 +37,7 @@ class PlannerSettings:
     confidence: ConfidenceSettings | None = None
     retry_max_tokens_multiplier: float = _DEFAULT_RETRY_MULTIPLIER
     retrieval_min_score: float = _DEFAULT_RETRIEVAL_MIN_SCORE
+    benchmark_seed: int | None = None
 
 
 def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
@@ -48,7 +49,12 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
         document,
         _SETTINGS_FIELDS,
         "planner settings",
-        ("confidence", "retry_max_tokens_multiplier", "retrieval_min_score"),
+        (
+            "confidence",
+            "retry_max_tokens_multiplier",
+            "retrieval_min_score",
+            "benchmark_seed",
+        ),
     )
     settings = {
         "retry_max_tokens_multiplier": _DEFAULT_RETRY_MULTIPLIER,
@@ -87,6 +93,11 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
         else None,
         retry_max_tokens_multiplier=retry_multiplier,
         retrieval_min_score=_threshold(settings, "retrieval_min_score"),
+        benchmark_seed=_read_integer(
+            settings["benchmark_seed"], "benchmark_seed", minimum=0
+        )
+        if "benchmark_seed" in settings
+        else None,
     )
 
 

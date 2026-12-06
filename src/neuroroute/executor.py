@@ -12,7 +12,14 @@ from .nodes.base import Node
 from .nodes.calculator_node import CalculatorNode
 from .nodes.llm_node import LLMNode, build_llm_nodes
 from .nodes.verifier_node import VerifierNode
-from .types import CallRecord, ExecutionPlan, NodeResult, PlanNode, RunTrace
+from .types import (
+    CallRecord,
+    ExecutionPlan,
+    NodeMetrics,
+    NodeResult,
+    PlanNode,
+    RunTrace,
+)
 
 if TYPE_CHECKING:
     from .llm import LLMClient
@@ -64,6 +71,7 @@ def execute_plan(
     trace = RunTrace(query, plan, escalations=escalations)
     if previous_trace is not None:
         trace.records = previous_trace.records.copy()
+        trace.node_metrics = previous_trace.node_metrics.copy()
         trace.totals = replace(previous_trace.totals)
     if estimator_output is not None:
         cost_before = trace.totals.cost_usd
@@ -90,7 +98,17 @@ def execute_plan(
 
         trace.node_results[node_id] = result
         call_latency = _record_calls(trace, result.records)
-        trace.totals.latency_s += max(elapsed, call_latency)
+        latency = max(elapsed, call_latency)
+        trace.totals.latency_s += latency
+        trace.node_metrics.append(
+            NodeMetrics(
+                node_id,
+                escalations,
+                sum(record.cost_usd for record in result.records if not record.cached),
+                latency,
+                any(record.cached for record in result.records),
+            )
+        )
         trace.stop_reason = _budget_stop_reason(trace)
 
     _select_answer(trace, steps)
