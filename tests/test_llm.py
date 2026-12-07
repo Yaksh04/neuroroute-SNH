@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -48,12 +50,50 @@ def test_mock_disk_cache_keeps_original_call_record(
     assert original.tokens_in > 0
     assert 0 < original.tokens_out <= 64
     assert original.latency_s == 0.25
+    assert original.request_seconds == 0.25
+    assert original.prompt_tokens == original.tokens_in
+    assert original.completion_tokens == original.tokens_out
+    assert original.retry_count == 0 and original.backoff_seconds == 0.0
     assert original.status == "ok"
     assert original.cost_usd == pytest.approx(
         (2.0 * original.tokens_in + 6.0 * original.tokens_out) / 1_000_000
     )
     assert not original.cached
     assert hit == replace(original, cached=True)
+
+
+def test_old_cache_entry_reports_unknown_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registry: ModelRegistry
+) -> None:
+    monkeypatch.setenv("NEUROROUTE_MOCK", "1")
+    cache = DiskCache(tmp_path / "legacy.sqlite3")
+    client = llm.LLMClient(registry, cache)
+    text, fresh = client.generate("small", _MESSAGES, 0.0, 64)
+    missing = (
+        "prompt_tokens",
+        "completion_tokens",
+        "finish_reason",
+        "retry_count",
+        "backoff_seconds",
+        "request_seconds",
+    )
+    with closing(sqlite3.connect(cache.path)) as connection, connection:
+        key, stored = connection.execute("SELECT key, record FROM responses").fetchone()
+        payload = json.loads(stored)
+        for name in missing:
+            del payload[name]
+        connection.execute(
+            "UPDATE responses SET record = ? WHERE key = ?", (json.dumps(payload), key)
+        )
+
+    cached_text, hit = client.generate("small", _MESSAGES, 0.0, 64)
+    assert cached_text == text and hit.cached
+    assert (hit.tokens_in, hit.tokens_out, hit.latency_s) == (
+        fresh.tokens_in,
+        fresh.tokens_out,
+        fresh.latency_s,
+    )
+    assert all(getattr(hit, name) is None for name in missing)
 
 
 def test_mock_json_mode_is_deterministic_and_has_a_separate_cache_entry(
@@ -112,10 +152,13 @@ def test_provider_calls_retry_only_transient_errors(
     calls = iter(statuses)
     requests: list[httpx.Request] = []
     delays: list[int] = []
+    elapsed = 0.0
 
     def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal elapsed
         requests.append(request)
         status = next(calls)
+        elapsed += 0.5 if status == 200 else 0.25
         if status is None:
             raise httpx.ReadTimeout("simulated timeout", request=request)
         if status != 200:
@@ -146,7 +189,14 @@ def test_provider_calls_retry_only_transient_errors(
 
     http_client = httpx.Client(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(llm, "OpenAI", partial(OpenAI, http_client=http_client))
-    monkeypatch.setattr(llm, "sleep", delays.append)
+
+    def wait(delay: int) -> None:
+        nonlocal elapsed
+        delays.append(delay)
+        elapsed += delay + 0.125
+
+    monkeypatch.setattr(llm, "sleep", wait)
+    monkeypatch.setattr(llm, "perf_counter", lambda: elapsed)
     client = llm.LLMClient(registry, cache)
 
     text, record = client.generate("small", _MESSAGES, 0.0, 64, json_mode)
@@ -157,6 +207,8 @@ def test_provider_calls_retry_only_transient_errors(
         assert (record.tokens_in, record.tokens_out) == (12, 7)
         assert record.cost_usd == pytest.approx(0.000066)
         assert not record.cached
+        cached_text, cached = client.generate("small", _MESSAGES, 0.0, 64, json_mode)
+        assert cached_text == text and cached == replace(record, cached=True)
     else:
         assert text == ""
         assert record.status == "api_error"
@@ -165,6 +217,10 @@ def test_provider_calls_retry_only_transient_errors(
 
     assert len(requests) == len(statuses)
     assert delays == expected_delays
+    assert record.retry_count == len(statuses) - 1
+    assert record.backoff_seconds == sum(delay + 0.125 for delay in expected_delays)
+    assert record.request_seconds == (0.5 if statuses[-1] == 200 else None)
+    assert record.latency_s == elapsed
     assert str(requests[0].url) == "https://provider.invalid/v1/chat/completions"
     assert requests[0].headers["Authorization"] == "Bearer test-key"
     body = json.loads(requests[0].content)
@@ -218,6 +274,8 @@ def test_groq_json_validation_failure_keeps_available_metadata(
     assert failed.error_code == "json_validate_failed"
     assert failed.status_code == 400
     assert failed.latency_s == 0.5
+    assert failed.request_seconds is None and failed.retry_count == 0
+    assert failed.backoff_seconds == 0.0
     assert failed.finish_reason == ("length" if with_metadata else None)
     assert (failed.tokens_in, failed.tokens_out) == (
         (18, 64) if with_metadata else (None, None)

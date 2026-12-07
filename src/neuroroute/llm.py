@@ -28,6 +28,9 @@ class _Completion:
     finish_reason: str | None = None
     status_code: int | None = None
     error_code: str | None = None
+    retry_count: int = 0
+    backoff_seconds: float = 0.0
+    request_seconds: float | None = None
 
 
 class MockLLMClient:
@@ -59,6 +62,10 @@ class MockLLMClient:
             )
         elif '"verdict" and "confidence"' in system_prompt:
             text = json.dumps({"verdict": "unsure", "confidence": 0.5})
+        elif '"reasoning", "answer", and "confidence" keys' in system_prompt:
+            text = json.dumps(
+                {"reasoning": "Mock reasoning.", "answer": text, "confidence": 0.75}
+            )
         elif json_mode or "JSON object" in system_prompt:
             text = json.dumps({"answer": text, "confidence": 0.75})
         tokens_in = max(1, len(json.dumps(list(messages))) // 4)
@@ -136,12 +143,13 @@ class LLMClient:
         except APIError as error:
             completion = _failed_completion(error)
 
+        elapsed = perf_counter() - start
         record = CallRecord(
             node="llm",
             model=model.model_name,
             tokens_in=completion.tokens_in,
             tokens_out=completion.tokens_out,
-            latency_s=perf_counter() - start,
+            latency_s=elapsed,
             cost_usd=compute_cost(
                 completion.tokens_in or 0, completion.tokens_out or 0, model
             ),
@@ -152,6 +160,13 @@ class LLMClient:
             else None,
             status_code=completion.status_code,
             error_code=completion.error_code,
+            prompt_tokens=completion.tokens_in,
+            completion_tokens=completion.tokens_out,
+            retry_count=completion.retry_count,
+            backoff_seconds=completion.backoff_seconds,
+            request_seconds=elapsed
+            if self._mock is not None and completion.status == "ok"
+            else completion.request_seconds,
         )
         if use_cache and record.status == "ok":
             self._cache.put(key, completion.text, record)
@@ -182,10 +197,12 @@ def _complete(
     )
     if provider_format is None and json_mode:
         provider_format = {"type": "json_object"}
+    backoff_seconds = 0.0
     with OpenAI(
         base_url=model.base_url, api_key=model.api_key, max_retries=0, timeout=30.0
     ) as client:
         for attempt in range(_MAX_ATTEMPTS):
+            request_start = perf_counter()
             try:
                 response = client.chat.completions.create(
                     model=model.model_name,
@@ -197,18 +214,31 @@ def _complete(
                     else omit,
                     extra_body=effort,
                 )
-                break
             except APIError as error:
                 if attempt == _MAX_ATTEMPTS - 1 or not _is_transient(error):
-                    raise
+                    return replace(
+                        _failed_completion(error),
+                        retry_count=attempt,
+                        backoff_seconds=backoff_seconds,
+                    )
+                sleep_start = perf_counter()
                 sleep(2**attempt)
+                backoff_seconds += perf_counter() - sleep_start
+            else:
+                request_seconds = perf_counter() - request_start
+                break
 
     usage = response.usage
     tokens_in = _token_count(usage.prompt_tokens) if usage is not None else None
     tokens_out = _token_count(usage.completion_tokens) if usage is not None else None
     if not response.choices:
         return _Completion(
-            tokens_in=tokens_in, tokens_out=tokens_out, status="api_error"
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            status="api_error",
+            retry_count=attempt,
+            backoff_seconds=backoff_seconds,
+            request_seconds=request_seconds,
         )
 
     choice = response.choices[0]
@@ -220,6 +250,9 @@ def _complete(
         tokens_out=tokens_out,
         status="ok" if text.strip() else "parse_failed",
         finish_reason=choice.finish_reason,
+        retry_count=attempt,
+        backoff_seconds=backoff_seconds,
+        request_seconds=request_seconds,
     )
 
 

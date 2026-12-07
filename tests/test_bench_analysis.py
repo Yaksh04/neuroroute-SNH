@@ -1,5 +1,6 @@
 import csv
 import json
+import sys
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 import pytest
 
 from bench._jsonl import encode_row
-from bench.analyze import _calibration, _routing, analyze, read_logs
+from bench.analyze import _calibration, _routing, analyze, main, read_logs
 
 
 def _row(
@@ -39,6 +40,7 @@ def test_analysis_derives_repeatable_outputs_from_raw_logs(tmp_path: Path) -> No
             "cheap",
             True,
             0.003,
+            latency_excl_backoff_s=0.5,
             estimator_cost_usd=0.001,
             stop_reason="confidence_threshold",
         ),
@@ -49,6 +51,7 @@ def test_analysis_derives_repeatable_outputs_from_raw_logs(tmp_path: Path) -> No
             0.009,
             confidence=0.5,
             total_latency_s=3.0,
+            latency_excl_backoff_s=1.0,
             estimator_cost_usd=0.002,
             escalations=[{"rung": "upgrade_model", "failure_reason": "low_confidence"}],
         ),
@@ -108,10 +111,18 @@ def test_analysis_derives_repeatable_outputs_from_raw_logs(tmp_path: Path) -> No
     ]
     assert int(overall["count"]) == 4
     assert float(overall["accuracy"]) == 0.5
+    assert overall["rescored_accuracy"] == ""
     assert float(overall["average_cost_usd"]) == pytest.approx(0.005)
     assert float(overall["median_cost_usd"]) == 0.004
     assert float(overall["average_latency_s"]) == 1.5
     assert float(overall["p95_latency_s"]) == pytest.approx(2.7)
+    assert float(overall["average_latency_excl_backoff_s"]) == 0.75
+    assert float(overall["p95_latency_excl_backoff_s"]) == pytest.approx(0.975)
+    assert all(
+        row["average_latency_excl_backoff_s"] == ""
+        for row in metrics
+        if row["system"] == "fixed_pipeline"
+    )
     assert int(overall["total_tokens"]) == 400
     assert (
         float(overall["parse_failure_rate"]) == float(overall["api_error_rate"]) == 0.25
@@ -163,3 +174,62 @@ def test_latest_pair_is_selected_and_calibration_boundaries_do_not_overlap(
         ]
     )
     assert [bucket[1] for bucket in buckets] == [1, 1, 1, 2]
+
+
+def test_cli_selects_rescored_log_and_excludes_items_only_in_sensitivity_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = tmp_path / "run.rescored.jsonl"
+    rows = [
+        _row("neuroroute", "keep", True, 0.001, original_correct=False),
+        _row("neuroroute", "bad-label", False, 0.003, difficulty_label="hard"),
+        _row("fixed_pipeline", "bad-label", False, 0.010, difficulty_label="hard"),
+    ]
+    raw.write_bytes(b"".join(encode_row(row) for row in rows))
+    original = tmp_path / "main"
+    analyze([raw], original)
+    output = tmp_path / "with-sensitivity"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "analyze",
+            "--log-file",
+            str(raw),
+            "--output",
+            str(output),
+            "--exclude-items",
+            "bad-label,absent",
+            "--exclude-reason",
+            "bad-label=Gold arithmetic error",
+        ],
+    )
+    main()
+
+    assert (output / "summary.csv").read_bytes() == (
+        original / "summary.csv"
+    ).read_bytes()
+    report = (output / "summary.md").read_text(encoding="utf-8")
+    unchanged, sensitivity = report.split("\n## Sensitivity analysis", 1)
+    assert unchanged == (original / "summary.md").read_text(encoding="utf-8")
+    assert "| bad-label | 2 | Gold arithmetic error |" in sensitivity
+    assert "| absent | 0 | Requested via --exclude-items |" in sensitivity
+    assert "| neuroroute | overall | 1 | 0 | 1 | 0.001 |" in sensitivity
+    assert "| fixed_pipeline | overall |" not in sensitivity
+    main_metrics = list(
+        csv.DictReader(
+            (output / "summary.csv").read_text(encoding="utf-8").splitlines()
+        )
+    )
+    [overall] = [
+        row
+        for row in main_metrics
+        if row["system"] == "neuroroute" and row["difficulty_label"] == "overall"
+    ]
+    assert int(overall["count"]) == 2
+    assert float(overall["accuracy"]) == 0.0
+    assert float(overall["rescored_accuracy"]) == 0.5
+    assert int(overall["confidently_wrong"]) == 2
+    assert int(overall["rescored_confidently_wrong"]) == 1
+    assert "| 0.9–1 | 2 | 0.95 | 0 | 0.5 |" in unchanged
+    assert "| Correct with no fixed pipeline run to compare | 0 | 1 |" in unchanged

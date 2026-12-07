@@ -74,7 +74,9 @@ def _predict(system: str, question: str, runtime: Orchestrator) -> RunTrace:
         return RunTrace(
             question,
             ExecutionPlan([], BudgetSpec(0, 0, 0)),
-            totals=RunTotals(latency_s=perf_counter() - started),
+            totals=RunTotals(
+                latency_s=perf_counter() - started, latency_excl_backoff_s=None
+            ),
             stop_reason="api_error",
         )
 
@@ -114,6 +116,12 @@ def _benchmark_row(
         judge=judge,
     )
     totals = trace.totals
+    fresh_retries = [
+        record.retry_count for record in trace.records if not record.cached
+    ]
+    estimate = asdict(trace.estimate) if trace.estimate is not None else None
+    if estimate is not None:
+        del estimate["records"]
     return {
         "run_id": run_id,
         "item_id": item.id,
@@ -133,10 +141,30 @@ def _benchmark_row(
             if attempt.next_rung is not None
         ],
         "nodes": [asdict(node) for node in trace.node_metrics],
+        "calls": [
+            {
+                key: value
+                for key, value in asdict(record).items()
+                if key != "raw_failure_text"
+            }
+            for record in trace.records
+        ],
+        "retry_count": None
+        if None in fresh_retries
+        or (not trace.records and trace.stop_reason == "api_error")
+        else sum(count for count in fresh_retries if count is not None),
+        "estimate": estimate,
+        "plans": [asdict(attempt.plan) for attempt in trace.attempts]
+        or [asdict(trace.plan)],
+        "configured_budget": asdict(runtime.settings.risk_budgets[trace.estimate.risk])
+        if trace.estimate is not None
+        else None,
         "estimator_cost_usd": totals.estimator_cost_usd,
         "estimator_latency_s": totals.estimator_latency_s,
+        "estimator_latency_excl_backoff_s": totals.estimator_latency_excl_backoff_s,
         "total_cost_usd": totals.cost_usd,
         "total_latency_s": totals.latency_s,
+        "latency_excl_backoff_s": totals.latency_excl_backoff_s,
         "total_tokens": totals.tokens_in + totals.tokens_out,
         "cached": any(record.cached for record in trace.records),
         "judge": asdict(score.judge_record) if score.judge_record is not None else None,
@@ -194,6 +222,7 @@ def run_benchmark(
                     )
                     break
                 if written and sleep_between:
+                    # Pacing happens before any trace or request timer starts.
                     sleep(sleep_between)
                 row = _benchmark_row(item, system, runtimes[system], path.stem, judge)
                 stream.write(encode_row(row))

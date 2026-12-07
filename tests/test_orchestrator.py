@@ -139,9 +139,16 @@ def test_low_confidence_adds_relevant_retrieval_only_once(
 
 
 @pytest.mark.parametrize("score", [0.1, 0.45, None])
+@pytest.mark.parametrize("allow_large", [False, True])
 def test_low_confidence_skips_irrelevant_retrieval(
-    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch, score: float | None
+    runtime: Orchestrator,
+    monkeypatch: pytest.MonkeyPatch,
+    score: float | None,
+    allow_large: bool,
 ) -> None:
+    runtime = replace(
+        runtime, settings=replace(runtime.settings, allow_large_answer_tier=allow_large)
+    )
     runtime.retriever.retrieve.return_value = (
         [] if score is None else [("Irrelevant", score, "doc")]
     )
@@ -154,13 +161,16 @@ def test_low_confidence_skips_irrelevant_retrieval(
     trace = runtime.run_query("A question without relevant passages")
 
     assert trace.attempts[0].retrieval_probe_score == score
-    assert [attempt.next_rung for attempt in trace.attempts] == [
-        "upgrade_model",
-        "upgrade_model",
-        None,
-    ]
+    assert [attempt.next_rung for attempt in trace.attempts] == ["upgrade_model"] * (
+        2 if allow_large else 1
+    ) + [None]
     assert all("retriever" not in attempt.node_results for attempt in trace.attempts)
-    assert trace.node_results["llm"].records[0].model == "test-large"
+    assert trace.node_results["llm"].records[0].model == (
+        "test-large" if allow_large else "test-medium"
+    )
+    assert trace.stop_reason == (
+        "confidence_threshold" if allow_large else "no_escalation_available"
+    )
     runtime.retriever.retrieve.assert_called_once()
 
 
@@ -169,7 +179,12 @@ def test_token_failure_raises_cap_once_per_tier_then_upgrades(
     runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     runtime = replace(
-        runtime, settings=replace(runtime.settings, retry_max_tokens_multiplier=1.5)
+        runtime,
+        settings=replace(
+            runtime.settings,
+            retry_max_tokens_multiplier=1.5,
+            allow_large_answer_tier=True,
+        ),
     )
     error = _provider_error(
         "json_validate_failed", truncated=failure == "length_truncated"
@@ -391,7 +406,11 @@ def test_cheap_tiers_use_fresh_consistency_samples_only(
         estimator=FixedEstimator(
             EstimatorOutput(difficulty, "low", False, False, "text", "Test")
         ),
-        settings=replace(settings, confidence=replace(settings.confidence, samples=2)),
+        settings=replace(
+            settings,
+            confidence=replace(settings.confidence, samples=2),
+            allow_large_answer_tier=True,
+        ),
     )
     if sample_count:
         _mock_replies(

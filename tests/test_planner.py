@@ -114,6 +114,24 @@ def test_format_plan_includes_vision_placeholder(settings: PlannerSettings) -> N
     assert plan.nodes[1].depends_on == ["vision"]
 
 
+def test_settings_file_limits_large_to_explicit_roles() -> None:
+    settings = load_settings()
+    assert settings.allow_large_answer_tier is False
+    hard = replace(_EASY, difficulty=0.95)
+    plan = generate_plan(hard, settings)
+    assert [node.params["tier"] for node in plan.nodes] == ["medium", "large"]
+    assert [
+        node.params["tier"]
+        for node in generate_plan(hard, replace(settings, verifier_tier="medium")).nodes
+    ] == ["medium", "medium"]
+    assert (
+        generate_plan(_EASY, settings, tier="large", verify=False)
+        .nodes[0]
+        .params["tier"]
+        == "large"
+    )
+
+
 def test_settings_file_controls_thresholds(tmp_path: Path) -> None:
     raw = yaml.safe_load(Path("config/settings.yaml").read_text(encoding="utf-8"))
     raw["medium_min_difficulty"] = 0.1
@@ -128,7 +146,36 @@ def test_settings_file_controls_thresholds(tmp_path: Path) -> None:
     assert plan.nodes[0].params == {"tier": "medium"}
     assert settings.retry_max_tokens_multiplier == 1.75
     assert settings.retrieval_min_score == 0.25
+    raw["allow_large_answer_tier"] = "false"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ConfigError, match="allow_large_answer_tier must be a boolean"):
+        load_settings(path)
+    raw["allow_large_answer_tier"] = True
     raw["risk_budgets"]["low"]["max_escalations"] = True
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ConfigError, match=r"risk_budgets\.low\.max_escalations"):
+        load_settings(path)
+
+
+def test_settings_budget_excludes_backoff_defaults_to_true_and_rejects_non_booleans(
+    tmp_path: Path,
+) -> None:
+    raw = yaml.safe_load(Path("config/settings.yaml").read_text(encoding="utf-8"))
+    raw.pop("budget_excludes_backoff", None)
+    path = tmp_path / "settings.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    default = load_settings(path)
+    assert default.budget_excludes_backoff is True
+    assert generate_plan(_EASY, default).budget.budget_excludes_backoff is True
+
+    raw["budget_excludes_backoff"] = False
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    explicit = load_settings(path)
+    assert explicit.budget_excludes_backoff is False
+    assert explicit.risk_budgets["low"].budget_excludes_backoff is False
+    assert generate_plan(_EASY, explicit).budget.budget_excludes_backoff is False
+
+    raw["budget_excludes_backoff"] = "false"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ConfigError, match="budget_excludes_backoff must be a boolean"):
         load_settings(path)

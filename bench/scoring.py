@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 AnswerType = Literal["letter", "numeric", "text"]
 _LETTER = re.compile(r"\b[A-D]\b", re.IGNORECASE)
+_CHOICE = re.compile(r"\b[A-D1-4]\b", re.IGNORECASE)
+_DIGIT_TO_LETTER = str.maketrans("1234", "ABCD")
 _NUMBER = re.compile(
     r"(?<![\w.,])(?:[+\-−]\s*)?(?:[$£€₹]\s*)?(?:[+\-−]\s*)?"
     r"(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
@@ -51,9 +53,14 @@ def score_prediction(
     if status != "ok":
         return Score(False, status)
     if answer_type == "letter":
-        choice = _LETTER.search(prediction)
+        choice = _CHOICE.search(prediction)
+        expected = _CHOICE.fullmatch(gold.strip())
         return Score(
-            choice is not None and choice[0].upper() == gold.strip().upper(), "letter"
+            choice is not None
+            and expected is not None
+            and choice[0].upper().translate(_DIGIT_TO_LETTER)
+            == expected[0].upper().translate(_DIGIT_TO_LETTER),
+            "letter",
         )
     if answer_type == "numeric":
         return Score(_numeric_match(prediction, gold), "numeric")

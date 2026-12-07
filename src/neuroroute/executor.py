@@ -79,7 +79,9 @@ def execute_plan(
             estimator_latency_s, _record_calls(trace, estimator_output.records)
         )
         trace.totals.estimator_cost_usd = trace.totals.cost_usd - cost_before
-        trace.totals.latency_s += trace.totals.estimator_latency_s
+        trace.totals.estimator_latency_excl_backoff_s = _record_latency(
+            trace, trace.totals.estimator_latency_s, estimator_output.records
+        )
     root_inputs = {**(inputs or {}), "question": query}
     root_context = dict(context or {})
 
@@ -99,7 +101,7 @@ def execute_plan(
         trace.node_results[node_id] = result
         call_latency = _record_calls(trace, result.records)
         latency = max(elapsed, call_latency)
-        trace.totals.latency_s += latency
+        latency_excl_backoff = _record_latency(trace, latency, result.records)
         trace.node_metrics.append(
             NodeMetrics(
                 node_id,
@@ -107,6 +109,7 @@ def execute_plan(
                 sum(record.cost_usd for record in result.records if not record.cached),
                 latency,
                 any(record.cached for record in result.records),
+                latency_excl_backoff,
             )
         )
         trace.stop_reason = _budget_stop_reason(trace)
@@ -199,6 +202,20 @@ def _run_step(
     raise ValueError(f"No implementation registered for node {step.id!r} ({key})")
 
 
+def _record_latency(
+    trace: RunTrace, latency: float, records: Sequence[CallRecord]
+) -> float | None:
+    trace.totals.latency_s += latency
+    backoffs = [record.backoff_seconds for record in records if not record.cached]
+    if None in backoffs:
+        trace.totals.latency_excl_backoff_s = None
+        return None
+    adjusted = max(0.0, latency - sum(value for value in backoffs if value is not None))
+    if trace.totals.latency_excl_backoff_s is not None:
+        trace.totals.latency_excl_backoff_s += adjusted
+    return adjusted
+
+
 def _record_calls(trace: RunTrace, records: Sequence[CallRecord]) -> float:
     trace.records.extend(records)
     latency = 0.0
@@ -218,7 +235,13 @@ def _budget_stop_reason(trace: RunTrace) -> str | None:
         return "max_escalations"
     if trace.totals.cost_usd >= budget.max_cost:
         return "max_cost"
-    if trace.totals.latency_s >= budget.max_latency_s:
+    adjusted = trace.totals.latency_excl_backoff_s
+    latency = (
+        adjusted
+        if budget.budget_excludes_backoff and adjusted is not None
+        else trace.totals.latency_s
+    )
+    if latency >= budget.max_latency_s:
         return "max_latency_s"
     return None
 

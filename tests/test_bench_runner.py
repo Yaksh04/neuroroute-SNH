@@ -11,6 +11,7 @@ from openai import BadRequestError, RateLimitError
 from bench import run_bench
 from bench._jsonl import encode_row, read_rows
 from bench.build_dataset import BenchmarkItem
+from neuroroute import executor, llm
 from neuroroute.cache import DiskCache
 from neuroroute.config import load_config
 from neuroroute.llm import LLMClient, MockLLMClient
@@ -118,6 +119,13 @@ def test_cli_mock_end_to_end_and_resume(
         assert row["prediction"] and row["scoring_method"] and row["timestamp"]
         assert row["total_tokens"] > 0
         assert row["judge"] is None
+        assert row["latency_excl_backoff_s"] == pytest.approx(row["total_latency_s"])
+        assert row["retry_count"] == 0
+        call = row["calls"][0]
+        assert call["prompt_tokens"] == call["tokens_in"]
+        assert call["completion_tokens"] == call["tokens_out"]
+        assert call["finish_reason"] == "stop"
+        assert call["request_seconds"] >= 0
         assert row["total_cost_usd"] == pytest.approx(
             row["estimator_cost_usd"] + sum(node["cost_usd"] for node in row["nodes"])
         )
@@ -127,6 +135,9 @@ def test_cli_mock_end_to_end_and_resume(
         if row["system"] == "neuroroute":
             assert row["estimator_latency_s"] > 0
             assert row["escalations"][0]["failure_reason"] == "low_confidence"
+            assert row["estimate"]["needs_retrieval"] is False
+            assert row["configured_budget"]["max_latency_s"] > 0
+            assert len(row["plans"]) == 2
         elif row["system"] == "fixed_pipeline":
             assert row["nodes"][0]["node"] == "retriever"
         else:
@@ -197,3 +208,39 @@ def test_provider_parse_failure_counts_as_incorrect(
     [row] = read_rows(path)
     assert row["run_status"] == row["scoring_method"] == "parse_failed"
     assert not row["correct"]
+
+
+def test_pacing_sleep_is_outside_all_latency_measurements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtimes: dict[str, Orchestrator]
+) -> None:
+    clock = 0.0
+    waits = []
+
+    def pause(seconds: float) -> None:
+        nonlocal clock
+        waits.append(seconds)
+        clock += seconds
+
+    def complete(*_args: object) -> tuple[str, int, int]:
+        nonlocal clock
+        clock += 0.25
+        return '{"answer":"B","confidence":0.9}', 100, 5
+
+    monkeypatch.setattr(run_bench, "sleep", pause)
+    monkeypatch.setattr(executor, "perf_counter", lambda: clock)
+    monkeypatch.setattr(llm, "perf_counter", lambda: clock)
+    monkeypatch.setattr(MockLLMClient, "complete", complete)
+    path = tmp_path / "paced.jsonl"
+    run_bench.run_benchmark(
+        _items()[:2], ["always_small"], path, runtimes, sleep_between=120.0
+    )
+
+    assert waits == [120.0] and clock == 120.5
+    for row in read_rows(path):
+        assert row["stop_reason"] == "completed"
+        assert row["estimator_latency_s"] == 0.0
+        assert row["total_latency_s"] == row["latency_excl_backoff_s"] == 0.25
+        [node] = row["nodes"]
+        assert node["latency_s"] == node["latency_excl_backoff_s"] == 0.25
+        [call] = row["calls"]
+        assert call["latency_s"] == call["request_seconds"] == 0.25

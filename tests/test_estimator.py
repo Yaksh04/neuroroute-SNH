@@ -94,7 +94,7 @@ def test_prompted_uses_strict_small_schema_and_records_usage(
     monkeypatch.setenv("NEUROROUTE_MOCK", "0")
     model = replace(model, base_url="https://provider.invalid/v1", api_key="test-key")
     calls: list[dict[str, object]] = []
-    ticks = iter((5.0, 5.25))
+    ticks = iter((5.0, 5.0625, 5.1875, 5.25))
     monkeypatch.setattr(llm, "perf_counter", lambda: next(ticks))
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -154,6 +154,7 @@ def test_prompted_uses_strict_small_schema_and_records_usage(
     assert record.node == "estimator" and record.status == "ok"
     assert (record.tokens_in, record.tokens_out) == (20, 10)
     assert record.latency_s == 0.25
+    assert record.request_seconds == 0.125
     assert record.cost_usd == pytest.approx(0.0001)
 
 

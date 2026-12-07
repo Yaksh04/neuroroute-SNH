@@ -44,7 +44,10 @@ def test_configured_nodes_return_answers_and_confidence(
 
         assert result.output.startswith("Mock response ")
         assert result.status == "ok"
-        assert result.extra == {"confidence": 0.75, "json_valid": True}
+        expected: dict[str, object] = {"confidence": 0.75, "json_valid": True}
+        if tier == "large":
+            expected["reasoning"] = "Mock reasoning."
+        assert result.extra == expected
         assert len(result.records) == 1
         assert result.records[0].model == registry.get_model(tier).model_name
 
@@ -56,21 +59,29 @@ def test_node_supplies_system_prompt_and_context_in_json_mode(
         _mock: MockLLMClient,
         _key: str,
         messages: Sequence[ChatCompletionMessageParam],
-        _max_tokens: int,
+        max_tokens: int,
         json_mode: bool,
     ) -> tuple[str, int, int]:
         assert json_mode
+        assert max_tokens == client.get_model("large").max_tokens >= 1024
         system, user = messages
         assert system["role"] == "system"
         assert isinstance(system["content"], str)
         assert system["content"].startswith("Answer from the evidence.")
-        assert '"confidence"' in system["content"]
+        assert (
+            '"reasoning", "answer", and "confidence" keys, in that order'
+            in system["content"]
+        )
         assert user["role"] == "user"
         assert user["content"] == (
             "Question:\nWhat is the capital of France?\n\nContext passages:\n"
             "Paris is the capital of France.\n\nParis is on the Seine."
         )
-        return '{"answer":"Paris.","confidence":0.9}', 25, 12
+        return (
+            '{"reasoning":"The passage names Paris.","answer":"Paris.","confidence":0.9}',
+            25,
+            12,
+        )
 
     monkeypatch.setattr(MockLLMClient, "complete", complete)
     node = LLMNode(client, "large", "Answer from the evidence.")
@@ -80,7 +91,11 @@ def test_node_supplies_system_prompt_and_context_in_json_mode(
     )
 
     assert result.output == "Paris."
-    assert result.extra == {"confidence": 0.9, "json_valid": True}
+    assert result.extra == {
+        "confidence": 0.9,
+        "json_valid": True,
+        "reasoning": "The passage names Paris.",
+    }
     assert result.records[0].tokens_in == 25
     assert result.records[0].tokens_out == 12
 
@@ -116,6 +131,30 @@ def test_invalid_json_retries_once_then_returns_no_answer(
     assert [record.tokens_out for record in result.records] == [7, 7]
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"answer":"Paris","confidence":0.9}',
+        '{"answer":"Paris","reasoning":"Named in the passage.","confidence":0.9}',
+        '{"reasoning":"  ","answer":"Paris","confidence":0.9}',
+        '{"reasoning":12,"answer":"Paris","confidence":0.9}',
+    ],
+)
+def test_reasoning_first_rejects_missing_invalid_or_misordered_reasoning(
+    client: LLMClient,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: str,
+) -> None:
+    monkeypatch.setattr(MockLLMClient, "complete", lambda *_args: (reply, 20, 10))
+    result = build_llm_nodes(client)["large"].run(
+        {"question": "What is the capital?"}, {}
+    )
+
+    assert result.status == "parse_failed" and result.output == ""
+    assert result.extra == {"confidence": 0.0, "json_valid": False}
+    assert len(result.records) == 2
+
+
 def test_prompt_only_mode_takes_last_valid_object(
     client: LLMClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -130,7 +169,7 @@ def test_prompt_only_mode_takes_last_valid_object(
         assert max_tokens == client.get_model("small").max_tokens
         text = (
             'Draft: {"answer":"London","confidence":0.3}\n'
-            '```json\n{"answer":"Paris {France}","confidence":0.91}\n```\n'
+            '```json\n{"confidence":0.91,"answer":"Paris {France}"}\n```\n'
             'Metadata: {"finished":true}'
         )
         return text, 24, 12
@@ -166,7 +205,14 @@ def test_repair_counts_both_calls_and_respects_token_override(
         if len(messages) == 2:
             return 'Outside strict JSON: {"answer":"Paris","confidence":0.7}', 10, 5
         assert "previous output failed JSON validation" in str(messages[-1]["content"])
-        return '{"answer":"Paris","confidence":0.9}', 30, 8
+        assert "reasoning, answer, and confidence in that order" in str(
+            messages[-1]["content"]
+        )
+        return (
+            '{"reasoning":"Paris is the capital.","answer":"Paris","confidence":0.9}',
+            30,
+            8,
+        )
 
     monkeypatch.setattr(MockLLMClient, "complete", complete)
     node = LLMNode(client, "large", "Answer briefly.", max_tokens=2048)
@@ -178,6 +224,7 @@ def test_repair_counts_both_calls_and_respects_token_override(
 
     assert lengths == [2, 3]
     assert result.status == "ok" and result.output == "Paris"
+    assert result.extra["reasoning"] == "Paris is the capital."
     assert [record.status for record in result.records] == ["parse_failed", "ok"]
     assert sum(record.latency_s for record in result.records) == 0.75
     assert sum(record.cost_usd for record in result.records) == pytest.approx(

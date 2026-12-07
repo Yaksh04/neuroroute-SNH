@@ -30,6 +30,11 @@ class CallRecord:
     raw_failure_text: str | None = None
     status_code: int | None = None
     error_code: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    retry_count: int | None = None
+    backoff_seconds: float | None = None
+    request_seconds: float | None = None
 
 
 @dataclass
@@ -53,6 +58,7 @@ class BudgetSpec:
     max_cost: float
     max_latency_s: float
     max_escalations: int
+    budget_excludes_backoff: bool = True
 
 
 @dataclass
@@ -69,6 +75,8 @@ class RunTotals:
     cost_usd: float = 0.0
     estimator_cost_usd: float = 0.0
     estimator_latency_s: float = 0.0
+    latency_excl_backoff_s: float | None = 0.0
+    estimator_latency_excl_backoff_s: float | None = 0.0
 
 
 @dataclass
@@ -78,6 +86,7 @@ class NodeMetrics:
     cost_usd: float
     latency_s: float
     cached: bool
+    latency_excl_backoff_s: float | None = None
 
 
 @dataclass

@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from sys import float_info
+from typing import Literal, cast
 
 import yaml
 from dotenv import dotenv_values
@@ -16,9 +17,10 @@ _MODEL_FIELDS = (
     "price_in_per_1m",
     "price_out_per_1m",
 )
-_MODEL_OPTIONS = ("json_mode", "max_tokens", "reasoning_effort")
+_MODEL_OPTIONS = ("json_mode", "max_tokens", "reasoning_effort", "output_schema")
 _DEFAULT_JSON_MODE = True
 _DEFAULT_MAX_TOKENS = 512
+OutputSchema = Literal["answer_first", "reasoning_first"]
 
 
 class ConfigError(ValueError):
@@ -38,6 +40,7 @@ class ModelConfig:
     json_mode: bool = _DEFAULT_JSON_MODE
     max_tokens: int = _DEFAULT_MAX_TOKENS
     reasoning_effort: str | None = None
+    output_schema: OutputSchema = "answer_first"
 
 
 @dataclass(frozen=True)
@@ -85,6 +88,11 @@ def load_config(
         ):
             raise ConfigError(f"{location}.max_tokens must be a positive integer")
         reasoning_effort = entry.get("reasoning_effort")
+        output_schema = entry.get("output_schema", "answer_first")
+        if output_schema not in ("answer_first", "reasoning_first"):
+            raise ConfigError(
+                f"{location}.output_schema must be answer_first or reasoning_first"
+            )
         models[tier] = ModelConfig(
             provider=_read_text(entry["provider"], f"{location}.provider"),
             base_url_env=base_url_env,
@@ -105,6 +113,7 @@ def load_config(
                 if reasoning_effort is None
                 else _read_text(reasoning_effort, f"{location}.reasoning_effort")
             ),
+            output_schema=cast(OutputSchema, output_schema),
         )
     embedding_model = (
         _read_text(root["embedding_model"], "embedding_model")

@@ -38,6 +38,8 @@ class PlannerSettings:
     retry_max_tokens_multiplier: float = _DEFAULT_RETRY_MULTIPLIER
     retrieval_min_score: float = _DEFAULT_RETRIEVAL_MIN_SCORE
     benchmark_seed: int | None = None
+    budget_excludes_backoff: bool = True
+    allow_large_answer_tier: bool = True
 
 
 def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
@@ -54,6 +56,8 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
             "retry_max_tokens_multiplier",
             "retrieval_min_score",
             "benchmark_seed",
+            "budget_excludes_backoff",
+            "allow_large_answer_tier",
         ),
     )
     settings = {
@@ -78,6 +82,12 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
     )
     if retry_multiplier <= 1:
         raise ConfigError("retry_max_tokens_multiplier must be greater than 1")
+    budget_excludes_backoff = settings.get("budget_excludes_backoff", True)
+    if not isinstance(budget_excludes_backoff, bool):
+        raise ConfigError("budget_excludes_backoff must be a boolean")
+    allow_large_answer_tier = settings.get("allow_large_answer_tier", True)
+    if not isinstance(allow_large_answer_tier, bool):
+        raise ConfigError("allow_large_answer_tier must be a boolean")
     return PlannerSettings(
         medium_min_difficulty=medium,
         large_min_difficulty=large,
@@ -87,7 +97,10 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
         difficulty_budget_scale=_read_number(
             settings["difficulty_budget_scale"], "difficulty_budget_scale"
         ),
-        risk_budgets={risk: _read_budget(risk_budgets[risk], risk) for risk in RISKS},
+        risk_budgets={
+            risk: _read_budget(risk_budgets[risk], risk, budget_excludes_backoff)
+            for risk in RISKS
+        },
         confidence=_read_confidence_settings(settings["confidence"])
         if "confidence" in settings
         else None,
@@ -98,6 +111,8 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
         )
         if "benchmark_seed" in settings
         else None,
+        budget_excludes_backoff=budget_excludes_backoff,
+        allow_large_answer_tier=allow_large_answer_tier,
     )
 
 
@@ -160,6 +175,7 @@ def generate_plan(
         max_cost=base_budget.max_cost * multiplier,
         max_latency_s=base_budget.max_latency_s * multiplier,
         max_escalations=base_budget.max_escalations,
+        budget_excludes_backoff=settings.budget_excludes_backoff,
     )
     return ExecutionPlan(nodes, budget)
 
@@ -170,7 +186,7 @@ def format_plan(plan: ExecutionPlan) -> str:
 
 
 def _answer_tier(difficulty: float, settings: PlannerSettings) -> str:
-    if difficulty >= settings.large_min_difficulty:
+    if settings.allow_large_answer_tier and difficulty >= settings.large_min_difficulty:
         return "large"
     if difficulty >= settings.medium_min_difficulty:
         return "medium"
@@ -184,7 +200,9 @@ def _threshold(settings: dict[str, object], name: str) -> float:
     return threshold
 
 
-def _read_budget(value: object, risk: Risk) -> BudgetSpec:
+def _read_budget(
+    value: object, risk: Risk, budget_excludes_backoff: bool
+) -> BudgetSpec:
     location = f"risk_budgets.{risk}"
     entries = _require_fields(
         value, ("max_cost", "max_latency_s", "max_escalations"), location
@@ -197,6 +215,7 @@ def _read_budget(value: object, risk: Risk) -> BudgetSpec:
         max_escalations=_read_integer(
             entries["max_escalations"], f"{location}.max_escalations", minimum=0
         ),
+        budget_excludes_backoff=budget_excludes_backoff,
     )
 
 

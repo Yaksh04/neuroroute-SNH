@@ -18,6 +18,10 @@ from neuroroute.types import CallStatus
         ("Choose C.", "c", True),
         ("Definitely", "D", False),
         (" E ", "A", False),
+        ("1", "1", True),
+        ("A", "1", True),
+        ("B", "1", False),
+        ("3", "C", True),
     ],
 )
 def test_letter_scorer(prediction: str, gold: str, correct: bool) -> None:

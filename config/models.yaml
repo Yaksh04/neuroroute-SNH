@@ -30,5 +30,6 @@ models:
     price_in_per_1m: 0.80
     price_out_per_1m: 4.00
     json_mode: true
-    max_tokens: 512
+    max_tokens: 1024
     reasoning_effort: null
+    output_schema: reasoning_first

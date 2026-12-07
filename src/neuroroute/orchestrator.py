@@ -321,10 +321,13 @@ def _escalate(
             ), "increase_max_tokens"
 
     tier = str(steps["llm"].params["tier"])
+    next_tier = _NEXT_TIER.get(tier)
     if add_retrieval:
         action = "add_retrieval"
-    elif tier in _NEXT_TIER:
-        tier, action = _NEXT_TIER[tier], "upgrade_model"
+    elif next_tier is not None and (
+        settings.allow_large_answer_tier or next_tier != "large"
+    ):
+        tier, action = next_tier, "upgrade_model"
     else:
         return None
     revised = replace(estimate, needs_retrieval=add_retrieval or "retriever" in steps)

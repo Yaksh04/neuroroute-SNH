@@ -187,6 +187,78 @@ def test_cached_metrics_are_preserved_without_using_fresh_budget(
     assert trace.stop_reason is None
 
 
+def test_adjusted_latency_subtracts_only_fresh_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = ExecutionPlan([PlanNode("llm", "llm")], BudgetSpec(1, 20, 1))
+    ticks = iter((0.0, 8.0))
+    monkeypatch.setattr(executor, "perf_counter", lambda: next(ticks))
+    estimate = EstimatorOutput(
+        0.2,
+        "low",
+        False,
+        False,
+        "text",
+        "Simple",
+        [
+            CallRecord("estimator", "mock", 8, 2, 3.0, 0.0, backoff_seconds=1.0),
+        ],
+    )
+    records = [
+        CallRecord("llm", "mock", 8, 2, 8.0, 0.0, backoff_seconds=3.0),
+        CallRecord("llm", "mock", 8, 2, 30.0, 0.0, cached=True, backoff_seconds=20.0),
+    ]
+    trace = execute_plan(
+        plan,
+        "Question",
+        {"llm": _node(NodeResult("Answer", records))},
+        estimator_output=estimate,
+    )
+
+    assert trace.totals.latency_s == 11.0 and trace.totals.latency_excl_backoff_s == 7.0
+    assert trace.totals.estimator_latency_excl_backoff_s == 2.0
+    assert trace.node_metrics[0].latency_excl_backoff_s == 5.0
+    assert trace.records[-1].backoff_seconds == 20.0
+
+
+@pytest.mark.parametrize(
+    ("exclude_backoff", "backoff_seconds", "stopped"),
+    [(True, 3.0, False), (False, 3.0, True), (True, None, True)],
+)
+def test_latency_budget_uses_configured_clock_before_generation(
+    exclude_backoff: bool,
+    backoff_seconds: float | None,
+    stopped: bool,
+) -> None:
+    plan = ExecutionPlan(
+        [PlanNode("llm", "llm")],
+        BudgetSpec(1, 4, 1, budget_excludes_backoff=exclude_backoff),
+    )
+    answer = _node(NodeResult("Answer"))
+    estimate = EstimatorOutput(
+        0.2,
+        "low",
+        False,
+        False,
+        "text",
+        "Simple",
+        [
+            CallRecord(
+                "estimator", "mock", 10, 5, 5.0, 0.0, backoff_seconds=backoff_seconds
+            )
+        ],
+    )
+    trace = execute_plan(plan, "Question", {"llm": answer}, estimator_output=estimate)
+
+    assert trace.totals.latency_s >= 5.0
+    assert trace.totals.estimator_latency_s == 5.0
+    assert trace.totals.estimator_latency_excl_backoff_s == (
+        2.0 if backoff_seconds is not None else None
+    )
+    assert trace.stop_reason == ("max_latency_s" if stopped else None)
+    assert answer.run.call_count == (0 if stopped else 1)
+
+
 def test_verdict_only_affects_the_candidate_sent_to_the_verifier() -> None:
     plan = ExecutionPlan(
         [

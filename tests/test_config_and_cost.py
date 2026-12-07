@@ -78,7 +78,10 @@ def test_load_config_reads_optional_generation_settings(
     models_path: Path, tmp_path: Path, model_document: ModelDocument
 ) -> None:
     model_document["models"]["small"].update(
-        json_mode=False, max_tokens=2048, reasoning_effort="low"
+        json_mode=False,
+        max_tokens=2048,
+        reasoning_effort="low",
+        output_schema="reasoning_first",
     )
     model_document["models"]["medium"]["reasoning_effort"] = None
     models_path.write_text(yaml.safe_dump(model_document), encoding="utf-8")
@@ -96,6 +99,8 @@ def test_load_config_reads_optional_generation_settings(
         512,
         None,
     )
+    assert small.output_schema == "reasoning_first"
+    assert medium.output_schema == "answer_first"
 
 
 @pytest.mark.parametrize(
@@ -105,6 +110,8 @@ def test_load_config_reads_optional_generation_settings(
         ("max_tokens", True),
         ("max_tokens", 0),
         ("reasoning_effort", " "),
+        ("output_schema", "answer_only"),
+        ("output_schema", None),
     ],
 )
 def test_load_config_rejects_invalid_generation_settings(
@@ -130,6 +137,12 @@ def test_default_registry_loads(
 
     assert all(
         registry.get_model(tier).model_name for tier in ("small", "medium", "large")
+    )
+    assert registry.get_model("large").output_schema == "reasoning_first"
+    assert registry.get_model("large").max_tokens >= 1024
+    assert all(
+        registry.get_model(tier).output_schema == "answer_first"
+        for tier in ("small", "medium")
     )
 
 
