@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import asdict, replace
 from html import escape
 from mimetypes import guess_type
@@ -12,6 +13,11 @@ import pandas as pd
 import streamlit as st
 import yaml
 from streamlit.errors import StreamlitSecretNotFoundError
+
+ROOT = Path(__file__).resolve().parents[1]
+# Streamlit can launch this file with only the entrypoint directory on its import path.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from app.trace_view import (
     STATUS_NAMES,
@@ -35,7 +41,6 @@ from app.trace_view import (
 if TYPE_CHECKING:
     from neuroroute.orchestrator import Orchestrator
 
-ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
 _BASELINES = ("always_small", "always_large", "fixed_pipeline")
 _CHARTS = {

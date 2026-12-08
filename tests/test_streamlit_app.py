@@ -1,5 +1,7 @@
 import ast
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,33 @@ from app.trace_view import from_benchmark, graph_dot, project_costs
 from neuroroute import config
 
 APP = Path(__file__).resolve().parents[1] / "app/streamlit_app.py"
+
+
+def test_replay_launch_without_repository_on_import_path():
+    script = """
+import sys
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+entrypoint = Path(sys.argv[1])
+assert entrypoint.parents[1] not in {Path(path).resolve() for path in sys.path if path}
+app = AppTest.from_file(str(entrypoint), default_timeout=25).run()
+assert not app.exception and app.get('graphviz_chart')
+app.sidebar.radio[0].set_value('Compare').run()
+assert not app.exception and app.get('graphviz_chart')
+app.sidebar.radio[0].set_value('Results').run()
+assert not app.exception and app.get('image')
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", script, str(APP)],
+        cwd=APP.parents[1],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_replay_comparison_and_results_without_provider_config(monkeypatch):
