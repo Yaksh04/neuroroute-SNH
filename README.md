@@ -1,63 +1,190 @@
 # NeuroRoute
 
-NeuroRoute is an adaptive AI inference system for hackathon challenge **SNH-AI-02**. It builds an execution graph for each query, selects a model tier, and adds retrieval, arithmetic, or verification when the route calls for it. It tracks cost and latency across attempts and stops scheduling work when the budget is exhausted.
+An LLM-backed assistant can become expensive when every query goes through the same inference pipeline. A simple factual question, a document lookup, and a math problem benefit from different work. NeuroRoute, built for **SNH-AI-02**, chooses a model and supporting steps for each query, measures cost and latency, and decides whether to escalate or return an answer.
 
-## Inference pipeline
+## Architecture
 
-```text
-Input → Complexity Estimator → Model/Tool Graph Generation → Execution
-      → Confidence Check → Escalation or Termination
+```mermaid
+flowchart LR
+    Input([Query and optional attachment]) --> Estimator[Estimate difficulty, risk, and modality]
+    Estimator --> Planner[Generate an execution graph and budget]
+    Planner --> Execute[Execute nodes in dependency order]
+    Execute --> Check{Check confidence, failures, and budget}
+    Check -->|Another attempt is warranted| Escalate[Revise the graph]
+    Escalate --> Execute
+    Check -->|Stop criteria met| Stop([Return best available answer and trace])
 ```
 
-The estimator can use a prompted model, local heuristics, or a trained classifier. Retrieval uses a local MiniLM and FAISS index. Model calls share one cache and telemetry wrapper. Low-risk answers stop requesting extra confidence samples once they reach their configured threshold.
+## Problem-statement decisions
 
-## Replay deployment
+| Decision | Module and function | Behavior |
+| --- | --- | --- |
+| Which model | [planner.py](src/neuroroute/planner.py) `generate_plan`, `_answer_tier` | Select a tier from estimated difficulty and the configured limits. |
+| Whether to retrieve | [planner.py](src/neuroroute/planner.py) `generate_plan` and [orchestrator.py](src/neuroroute/orchestrator.py) `_probe_retrieval`, `_escalate` | Add retrieval when the estimator requests it or a relevant probe supports escalation. |
+| Whether to use vision or audio | [features.py](src/neuroroute/estimator/features.py) `_attachment_modality` and [planner.py](src/neuroroute/planner.py) `generate_plan` | Select an image or audio placeholder from the input modality. |
+| Whether to use an external tool | [planner.py](src/neuroroute/planner.py) `generate_plan` and [calculator_node.py](src/neuroroute/nodes/calculator_node.py) `CalculatorNode.run` | Add a safe local arithmetic tool when the estimator requests it. |
+| Whether to verify | [planner.py](src/neuroroute/planner.py) `generate_plan` and [orchestrator.py](src/neuroroute/orchestrator.py) `_escalate` | Schedule verification by risk, difficulty, or the escalation policy. |
+| How much to spend | [planner.py](src/neuroroute/planner.py) `generate_plan` and [executor.py](src/neuroroute/executor.py) `_budget_stop_reason` | Set and enforce cost, latency, and escalation limits. |
+| When to stop | [confidence.py](src/neuroroute/confidence.py) `combine_confidence` and [orchestrator.py](src/neuroroute/orchestrator.py) `_stop_reason` | Combine observed confidence signals and check the risk threshold, budget, answer stability, and escalation cap. |
 
-Use Python 3.11. From the repository root on Windows PowerShell, run these commands.
+The vision and audio route is a decision-only demo. No vision or audio model is attached.
+
+## Results
+
+The table is copied from [docs/results_table.md](docs/results_table.md). The source reports are [v1 rescored](results/summary.md) and [v2 frozen](results/document-routing-2026-12-08/summary.md). Fixed pipeline always runs retrieval plus the medium model.
+
+<!-- results-table:start -->
+
+| Run | System | Accuracy | Mean cost per query | P95 latency | Total tokens |
+| --- | --- | --- | --- | --- | --- |
+| v1 rescored | Always small | 68.3% (41/60) | $0.000166 | 31.698 s | 34,665 |
+| v1 rescored | Always large | 48.3% (29/60) | $0.000280 | 24.714 s | 11,264 |
+| v1 rescored | Fixed pipeline | 90.0% (54/60) | $0.000260 | 20.209 s | 39,189 |
+| v1 rescored | NeuroRoute | 78.3% (47/60) | $0.000350 | 29.735 s | 85,624 |
+| v2 frozen | Always small | 70.0% (42/60) | $0.000145 | 3.671 s | 30,924 |
+| v2 frozen | Always large | 63.3% (38/60) | $0.000409 | 1.439 s | 14,494 |
+| v2 frozen | Fixed pipeline | 91.7% (55/60) | $0.000283 | 2.706 s | 41,960 |
+| v2 frozen | NeuroRoute | 90.0% (54/60) | $0.000222 | 4.586 s | 45,147 |
+
+<!-- results-table:end -->
+
+<!-- result-summary:start -->
+
+Each system ran on the same 60 test items. In v2, NeuroRoute reached comparable accuracy at lower mean cost than the fixed pipeline. Its p95 latency was higher, and it used more total tokens.
+
+<!-- result-summary:end -->
+
+## What we found and fixed
+
+<!-- findings:start -->
+
+- **Estimator-call stalls dominated v1 failures.** In 10/13 incorrect NeuroRoute runs, the estimator consumed the latency budget before any execution node ran. The v1 telemetry could not separate provider request time from backoff. [V1 diagnostics](results/diagnostics.md)
+- **ARC digit labels skewed scoring.** The corrected scorer maps digits `1` through `4` to `A` through `D`. Rescoring changed 4 system-item verdicts on 1 item. [Rescored v1 log](results/raw/live-test-2026-12-06.rescored.jsonl)
+- **Large-tier output order mattered.** On the same training questions, large scored 5/15 with answer-first output and 11/15 with reasoning-first output. Small scored 15/15 with its current schema. The large tier serves as a baseline and can verify answers. The escalation ladder caps answer generation at medium because large still trailed small in this probe. [Schema probe](results/probe_large.jsonl) · [Frozen settings](results/document-routing-2026-12-08/selected.yaml)
+- **Budget checks separate retry sleep from execution time.** With `budget_excludes_backoff` enabled, the executor uses measured latency excluding recorded backoff when enforcing the cap. Wall-clock latency is still logged for user-facing comparisons. [Executor](src/neuroroute/executor.py)
+
+<!-- findings:end -->
+
+## Limitations
+
+<!-- sample-limit:start -->
+
+- **Small evaluation.** The 60-item test set gives a limited view of quality and tail latency.
+
+<!-- sample-limit:end -->
+
+- **Source dependence.** The retrieval-only classifier's accuracy varies with dataset identity. The source holdouts below use merged route labels and separately train on the two retained sources. [Estimator report](results/estimator_report.md)
+
+<!-- holdout-results:start -->
+
+| Held-out source | Five-fold CV | CV by retained source | Held-out accuracy | Held-out majority |
+| --- | --- | --- | --- | --- |
+| arc_easy | 93.3% (56/60) | gsm8k 96.7%, squad 90.0% | 86.7% (26/30) | 100.0% |
+| squad | 98.3% (59/60) | arc_easy 100.0%, gsm8k 96.7% | 10.0% (3/30) | 10.0% |
+| gsm8k | 91.7% (55/60) | arc_easy 96.7%, squad 86.7% | 96.7% (29/30) | 96.7% |
+
+<!-- holdout-results:end -->
+
+<!-- sensitivity:start -->
+
+- **Sensitivity check.** The questionable GSM8K gold label `gsm8k-1309` stays in the main table. The listed amounts sum to 2180. The supplied gold answer is 2280. Excluding just that item, v1 gives NeuroRoute 47/59 versus Fixed pipeline 54/59 and v2 gives NeuroRoute 54/59 versus Fixed pipeline 55/59. [V1 sensitivity report](results/summary.md#sensitivity-analysis)
+
+<!-- sensitivity:end -->
+
+- **Provider limits.** Free-tier rate limits and retries affect observed wall-clock latency.
+- **Estimator configuration.** Live defaults to the prompted estimator, while the frozen v2 evaluation used the fast estimator. Replay is the reference demo. [Live settings](config/settings.yaml) · [Frozen settings](results/document-routing-2026-12-08/selected.yaml)
+
+## Third-party models, APIs and datasets
+
+This inventory covers the configured models, provider, corpus and evaluation inputs, and direct project dependencies. The [project license](LICENSE) applies to NeuroRoute's own work.
+
+| Model, API, dataset, or library | Purpose | License |
+| --- | --- | --- |
+| `openai/gpt-oss-20b` | Small model tier and prompted estimator | VERIFY BEFORE SUBMITTING |
+| `openai/gpt-oss-120b` | Medium model tier | VERIFY BEFORE SUBMITTING |
+| `qwen/qwen3.8-27b` | Large baseline and configured verifier | VERIFY BEFORE SUBMITTING |
+| `sentence-transformers/all-MiniLM-L6-v2` | Local passage and query embeddings | VERIFY BEFORE SUBMITTING |
+| Groq OpenAI-compatible API | Hosted model inference | VERIFY BEFORE SUBMITTING |
+| ARC-Easy (`allenai/ai2_arc`) | Multiple-choice science evaluation | VERIFY BEFORE SUBMITTING |
+| SQuAD (`rajpurkar/squad`) | Document questions and retrieval passages | VERIFY BEFORE SUBMITTING |
+| GSM8K (`openai/gsm8k`) | Math word-problem evaluation | VERIFY BEFORE SUBMITTING |
+| Starter demo corpus | Passages for the saved retrieval demo | VERIFY BEFORE SUBMITTING |
+| OpenAI Python SDK | Calls the OpenAI-compatible provider | VERIFY BEFORE SUBMITTING |
+| Sentence Transformers | Loads the embedding model and encodes text | VERIFY BEFORE SUBMITTING |
+| PyTorch | Runs local embedding inference | VERIFY BEFORE SUBMITTING |
+| FAISS (`faiss-cpu`) | Searches the local vector index | VERIFY BEFORE SUBMITTING |
+| NumPy | Handles embeddings and numerical arrays | VERIFY BEFORE SUBMITTING |
+| scikit-learn | Trains and evaluates the fast route classifier | VERIFY BEFORE SUBMITTING |
+| Joblib | Saves and loads the trained classifier | VERIFY BEFORE SUBMITTING |
+| Hugging Face Datasets | Prepares source dataset subsets | VERIFY BEFORE SUBMITTING |
+| PyYAML | Reads model and routing configuration | VERIFY BEFORE SUBMITTING |
+| python-dotenv | Loads local environment settings | VERIFY BEFORE SUBMITTING |
+| SQLite via Python `sqlite3` | Stores cached model responses | VERIFY BEFORE SUBMITTING |
+| Streamlit | Serves the Replay, Compare, and Results screens | VERIFY BEFORE SUBMITTING |
+| Graphviz via the `graphviz` package | Renders execution graphs | VERIFY BEFORE SUBMITTING |
+| Altair | Plots confidence by attempt | VERIFY BEFORE SUBMITTING |
+| pandas | Builds dashboard tables | VERIFY BEFORE SUBMITTING |
+| Matplotlib | Generates saved benchmark charts | VERIFY BEFORE SUBMITTING |
+| HTTPX | Provides simulated HTTP responses in tests | VERIFY BEFORE SUBMITTING |
+| pytest | Runs the test suite | VERIFY BEFORE SUBMITTING |
+| Ruff | Checks Python lint and formatting | VERIFY BEFORE SUBMITTING |
+| setuptools | Builds and installs the package | VERIFY BEFORE SUBMITTING |
+
+## AI-assisted development
+
+NeuroRoute was built with Codex assistance. The architecture, experiments, and analysis are the author's.
+
+## How to run
+
+### Replay
+
+From the repository root in PowerShell, use Python 3.11. Replay uses saved traces and works without credentials or an embedding index.
 
 ```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m streamlit run app/streamlit_app.py
+py -3.11 -m venv '.venv'
+& '.\.venv\Scripts\python.exe' -m pip install -r 'requirements.txt'
+& '.\.venv\Scripts\python.exe' -m streamlit run 'app/streamlit_app.py'
 ```
 
-For hosted Replay, install `requirements.txt` and set `app/streamlit_app.py` as the entry point. Replay, saved Compare, and Results use bundled files and work without provider credentials or an embedding index. `pip install .[dashboard]` installs the same dashboard dependency set.
+In Workbench, choose **Direct answer**, **With retrieval**, or **Escalation**. Compare can replay the same document query across all four systems. Results opens on the frozen v2 report. [Replay deployment audit](docs/replay-deployment-audit.md)
 
-## Live and development setup
+### Live and benchmark
 
-Install the full dependencies into the project's virtual environment for Live mode, index rebuilding, benchmark commands, and development checks.
+Install the full dependencies. For live providers, set `GROQ_BASE_URL` and `GROQ_API_KEY` in the environment or `.env`. The dashboard also supports local Streamlit secrets. Use the [secrets template](.streamlit/secrets.toml.example) for variable names.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-full.txt
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\ruff.exe check .
-.\.venv\Scripts\python.exe -m bench.probe_large --help
-.\.venv\Scripts\python.exe -m bench.run_bench --help
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install -r 'requirements-full.txt'
+New-Item -ItemType Directory -Force -Path '.cache/evaluation-corpus' | Out-Null
+Copy-Item -LiteralPath 'data/raw/squad_contexts.jsonl' -Destination '.cache/evaluation-corpus/'
+& $python -m data.ingest --corpus '.cache/evaluation-corpus'
+& $python -m bench.build_route_labels 'results/raw/train-labels.jsonl'
+Copy-Item -LiteralPath 'results/document-routing-2026-12-08/selected.yaml' -Destination '.cache/estimator-rebuild.yaml'
+& $python -m bench.train_estimator --settings '.cache/estimator-rebuild.yaml'
 ```
 
-The tests run offline without API credentials. Set `NEUROROUTE_MOCK=1` in `.env` or your shell to use deterministic mock responses. The client caches responses in `data/cache/` and retains the original tokens, latency, and cost on a cache hit. Live uses the estimator in `config/settings.yaml`. Set the provider variables named in `config/models.yaml` in the environment, `.env`, or a local `.streamlit/secrets.toml` based on `.streamlit/secrets.toml.example`. The image and audio upload demonstrates the modality routing decision.
+The commands build the FAISS index in `data/cache/` and train the classifier from the saved training log. Training records its fitted threshold in the scratch settings file. The original [frozen v2 settings](results/document-routing-2026-12-08/selected.yaml) and the [artifact hashes](results/document-routing-2026-12-08/reproducibility.json) describe the recorded evaluation. Restart the app and choose **Live** to use the configured provider. [Benchmark options](bench/README.md)
 
-### Demo walkthrough
+## How to reproduce the results
 
-1. In **Workbench → Replay**, click **Direct answer**. Show the answer, confidence samples, and confidence-based stop.
-2. Click **With retrieval** and open **Retrieved evidence**. In **Compare**, use the same Cedar Harbor run to compare the boarding location across systems.
-3. Back in **Workbench → Replay**, click **Escalation**. Switch from **Initial plan** to **Escalation 1**. Show the added retrieval node and the cost-budget stop.
-4. In **Results**, compare the original rescored run with the frozen v2 evaluation. The v2 charts and cost projections open by default. The replay queries come from earlier recorded demo runs.
+With the full dependencies installed, regenerate the reports and README from the committed raw logs. This path uses saved responses.
 
-## Evaluation
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+& $python -m bench.analyze --log-file 'results/raw/live-test-2026-12-06.rescored.jsonl' --exclude-items 'gsm8k-1309' --exclude-reason 'gsm8k-1309=The listed amounts sum to 2180. The supplied gold answer is 2280.' --output 'results'
+& $python -m bench.analyze --log-file 'results/raw/document-routing-full-2026-12-08.jsonl' --output 'results/document-routing-2026-12-08'
+& $python 'scripts/render_readme_results.py' --update-readme
+```
 
-The benchmark runs NeuroRoute alongside always-small, always-large, and a fixed retrieval-plus-medium pipeline on the same labeled items. Plans and call telemetry are recorded in `results/raw/`. Reports include accuracy, cost, latency, calibration, and stop reasons. See the [benchmark commands](bench/README.md), the [document policy training comparison](results/document-routing-2026-12-08/training.md), the [full test evaluation](results/document-routing-2026-12-08/summary.md), and the [original rescored summary](results/summary.md).
+To run a fresh live evaluation, first rebuild the local artifacts above and set the provider credentials. A new run ID gives each system a fresh response cache on its first invocation. Independent model responses and rate limits can change the outcome.
 
-## Repository layout
+```powershell
+$python = '.\.venv\Scripts\python.exe'
+$runId = 'document-routing-reproduction'
+$frozen = 'results/document-routing-2026-12-08/selected.yaml'
+$env:NEUROROUTE_MOCK = '0'
+& $python -m bench.run_bench --split 'test' --run-id $runId --settings $frozen --warm-retriever --sleep-between 1 --max-daily-tokens 220000
+& $python -m bench.analyze --log-file "results/raw/${runId}.jsonl" --output "results/${runId}"
+```
 
-| Path | Purpose |
-| --- | --- |
-| `src/neuroroute/` | Core package, including `estimator/` and `nodes/` |
-| `app/` | Application entry points |
-| `config/` | Model registry, prices, and routing settings |
-| `data/` | Example and benchmark inputs |
-| `bench/` | Benchmark and reporting scripts |
-| `results/` | Raw logs, saved traces, and generated reports |
-| `tests/` | Automated tests |
-
-Before connecting a provider, check the tiers and prices in `config/models.yaml`. Process environment variables take precedence over `.env` values. Git ignores local credentials and caches. The project rules are in [AGENTS.md](AGENTS.md).
+Run the offline tests, Ruff, and submission checks with [scripts/check_submission.ps1](scripts/check_submission.ps1).
