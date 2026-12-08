@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from time import perf_counter
@@ -60,6 +60,7 @@ def execute_plan(
     escalations: int = 0,
     previous_trace: RunTrace | None = None,
     estimator_latency_s: float = 0.0,
+    sample_skip_reason: Callable[[RunTrace], str | None] | None = None,
 ) -> RunTrace:
     """Execute in dependency order and stop scheduling work once a cap is reached.
 
@@ -89,8 +90,13 @@ def execute_plan(
     for node_id in order:
         if trace.stop_reason is not None:
             break
-        started = perf_counter()
         step = steps[node_id]
+        if step.type == "sample" and sample_skip_reason is not None:
+            skipped = sample_skip_reason(trace)
+            if skipped is not None:
+                trace.node_results[node_id] = NodeResult("", extra={"skipped": skipped})
+                continue
+        started = perf_counter()
         dependencies = {key: trace.node_results[key] for key in step.depends_on}
         node_inputs, node_context = _prepare_step(
             step, steps, dependencies, root_inputs, root_context

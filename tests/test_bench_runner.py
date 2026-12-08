@@ -12,6 +12,7 @@ from bench import run_bench
 from bench._jsonl import encode_row, read_rows
 from bench.build_dataset import BenchmarkItem
 from neuroroute import executor, llm
+from neuroroute.baselines import run_always_small
 from neuroroute.cache import DiskCache
 from neuroroute.config import load_config
 from neuroroute.llm import LLMClient, MockLLMClient
@@ -88,6 +89,14 @@ def _items() -> list[BenchmarkItem]:
 def test_cli_mock_end_to_end_and_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtimes: dict[str, Orchestrator]
 ) -> None:
+    # Keep the fixture's 0.75 answer confidence below the gate to exercise escalation.
+    runtime = runtimes["neuroroute"]
+    confidence = runtime.settings.confidence
+    assert confidence is not None
+    confidence = replace(confidence, thresholds={**confidence.thresholds, "low": 0.8})
+    runtimes["neuroroute"] = replace(
+        runtime, settings=replace(runtime.settings, confidence=confidence)
+    )
     dataset = tmp_path / "benchmark.jsonl"
     dataset.write_bytes(b"".join(encode_row(asdict(item)) for item in _items()))
     raw = tmp_path / "raw"
@@ -151,6 +160,67 @@ def test_cli_mock_end_to_end_and_resume(
     run_bench.main()
     assert path.read_bytes() == initial
     call.assert_not_called()
+
+    runtimes["neuroroute"] = replace(
+        runtime, settings=replace(runtime.settings, conditional_retrieval_review=True)
+    )
+    with pytest.raises(ValueError, match="different settings"):
+        run_bench.run_benchmark(_items(), run_bench.SYSTEMS, path, runtimes)
+    assert path.read_bytes() == initial
+
+
+def test_fresh_cache_keeps_original_response_and_judge_caches_isolated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = load_config(env_path=tmp_path / ".env")
+    settings = load_settings()
+    monkeypatch.setenv("NEUROROUTE_MOCK", "1")
+    monkeypatch.setattr(run_bench, "load_config", lambda: registry)
+    monkeypatch.setattr(run_bench, "load_settings", lambda: settings)
+    monkeypatch.chdir(tmp_path)
+    item = _items()[0]
+    original_runtimes, _ = run_bench._make_runtimes(["always_small"], "trial", True)
+    original_runtime = original_runtimes["always_small"]
+    first = run_always_small(item.question, runtime=original_runtime)
+    assert first.records and not first.records[0].cached
+    cache_root = tmp_path / "data/cache/bench/trial"
+    before = {path.name: path.read_bytes() for path in cache_root.iterdir()}
+    dataset = tmp_path / "benchmark.jsonl"
+    dataset.write_bytes(encode_row(asdict(item)))
+    fresh = tmp_path / "cold"
+    raw = tmp_path / "raw"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_bench",
+            "--systems",
+            "always_small",
+            "--run-id",
+            "trial",
+            "--dataset",
+            str(dataset),
+            "--raw-dir",
+            str(raw),
+            "--use-judge",
+            "--fresh-cache",
+            str(fresh),
+        ],
+    )
+    run_bench.main()
+
+    [row] = read_rows(raw / "trial.jsonl")
+    assert not row["cached"] and row["total_tokens"] > 0
+    assert {path.name for path in fresh.iterdir()} == set(before)
+    assert {path.name: path.read_bytes() for path in cache_root.iterdir()} == before
+    assert run_always_small(item.question, runtime=original_runtime).records[0].cached
+    with pytest.raises(ValueError, match="must be empty"):
+        run_bench._make_runtimes(["always_small"], "trial", True, fresh_cache=fresh)
+    with pytest.raises(ValueError, match="separate from the original"):
+        run_bench._make_runtimes(
+            ["always_small"], "trial", True, fresh_cache=cache_root
+        )
 
 
 def test_token_cap_and_failed_provider_calls_are_logged(

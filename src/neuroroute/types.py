@@ -12,6 +12,7 @@ FailureReason = Literal[
     "parse_failed",
     "low_confidence",
     "verifier_contradicts",
+    "verification_required",
     "api_error",
 ]
 

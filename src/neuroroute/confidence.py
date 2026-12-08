@@ -14,6 +14,7 @@ class ConfidenceSettings:
     thresholds: dict[Risk, float]
     samples: int
     temperature: float
+    gate_low_risk_samples: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,9 @@ def collect_signals(trace: RunTrace) -> ConfidenceSignals:
     samples = [
         trace.node_results[step.id]
         for step in trace.plan.nodes
-        if step.type == "sample" and step.id in trace.node_results
+        if step.type == "sample"
+        and step.id in trace.node_results
+        and not trace.node_results[step.id].extra.get("skipped")
     ]
     agreement = None
     if samples:

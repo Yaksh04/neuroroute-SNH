@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,13 +78,17 @@ class Retriever:
         if k == 0:
             return []
 
-        vector = _embed(self._encoder, [query])
+        vector = self.embed_queries([query])
         scores, positions = self._index.search(vector, min(k, len(self._passages)))
         results = []
         for score, position in zip(scores[0], positions[0], strict=True):
             passage, source_id = self._passages[position]
             results.append((passage, float(score), source_id))
         return results
+
+    def embed_queries(self, queries: Sequence[str]) -> NDArray[np.float32]:
+        """Encode queries on the model already loaded for the search index."""
+        return _embed(self._encoder, [query.strip() for query in queries])
 
 
 def _load_encoder(model_name: str) -> _Encoder:

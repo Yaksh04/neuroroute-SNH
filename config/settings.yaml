@@ -8,6 +8,8 @@ retrieval_k: 3
 retry_max_tokens_multiplier: 2.0
 retrieval_min_score: 0.45
 benchmark_seed: 42
+estimator: prompted
+fallback_threshold: 0.8964818120002747
 budget_excludes_backoff: true
 # Multiply the risk tier's cost and latency caps by 1 + scale * difficulty.
 difficulty_budget_scale: 0.5
@@ -21,8 +23,10 @@ confidence:
     low: 0.70
     medium: 0.78
     high: 0.88
-  # Additional fresh answers per small or medium generation.
+  # At most this many fresh answers per small or medium generation.
   samples: 2
+  # Stop sampling low-risk answers once they meet their confidence threshold.
+  gate_low_risk_samples: true
   temperature: 0.6
 risk_budgets:
   low:

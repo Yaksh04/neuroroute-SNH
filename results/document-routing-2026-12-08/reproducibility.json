@@ -1,0 +1,40 @@
+{
+  "artifact_sha256": {
+    "data/benchmark.jsonl": "2d8e18e61a10a9da2faf5b3cda709645e1907b33f42e009a3c8801e854e0d0f2",
+    "data/raw/squad_contexts.jsonl": "57d66268bc464007ecd3ba3967c573749043f33b752c08d28349dbad0f2b7054",
+    "data/cache/corpus.faiss.npz": "40dcb1cfb0318e149988896d37a2aa9bb06df76d8ddd4f81d7589fbf8843328a",
+    "data/estimator.joblib": "92ecb8d7b0a2cb37aac3bd056d9bf82a4932cfbc1de75ff01ab929fdd59d5525",
+    "data/route_labels.jsonl": "38f4ffda42048f77ff23a78702512b4a0de8e70157959304547b5e0d7cf888cc",
+    "results/raw/train-labels.jsonl": "d33d7950847cd9e5873b7798d4071ce535363692f75ddcf3cdcbe064a6e2b8a8",
+    "config/models.yaml": "835b046534038ff7f93af3ccfe7e2ef3e2255e5f68233b0b677bbb088d79ef02"
+  },
+  "versions": {
+    "faiss-cpu": "1.16.1",
+    "joblib": "1.6.0",
+    "numpy": "2.4.6",
+    "openai": "2.54.0",
+    "scikit-learn": "1.9.1",
+    "sentence-transformers": "6.3.0",
+    "torch": "2.15.0"
+  },
+  "rebuild": {
+    "training_labels_identical": true,
+    "indexed_passages_identical": true,
+    "faiss_index_identical": true,
+    "same_route_classes": true,
+    "same_predicted_routes": true,
+    "same_fallback_decisions": true,
+    "max_probability_delta": 0.0,
+    "fallback_threshold_delta": 0.0,
+    "prediction_checks": 150
+  },
+  "evaluation": {
+    "settings_path": "results/document-routing-2026-12-08/selected.yaml",
+    "settings_file_sha256": "a7e5388eae07b57b59b5da4950b5ae55065b0e88cfdd1c6de9b307fc038dbc56",
+    "effective_settings_sha256": "9408599a80f818ebea3a39285756c4bb7aea2f77ea5be7e95a96dd89ea4b1142",
+    "raw_log": "results/raw/document-routing-full-2026-12-08.jsonl",
+    "raw_log_sha256": "6e0df6c674aab554fa2fae4c86d2ba22ebb59072547dec364d0eb1ad1112e5c5",
+    "retriever_warmed_before_timing": true,
+    "sleep_between_seconds": 1.0
+  }
+}

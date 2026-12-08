@@ -52,6 +52,13 @@ class QueryFeatures:
     retrieval_hint: bool
     high_stakes: bool
 
+    @property
+    def needs_tool(self) -> bool:
+        return self.has_arithmetic or bool(
+            self.math_keywords
+            and (self.digit_count or self.question_type == "instruction")
+        )
+
 
 def extract_features(query: str, attachments: Sequence[str] = ()) -> QueryFeatures:
     """Extract local signals without opening attachments or making model calls."""

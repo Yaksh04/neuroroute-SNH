@@ -1,10 +1,12 @@
 import argparse
+import json
 import os
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter, sleep
 from typing import Any, BinaryIO
@@ -14,9 +16,10 @@ from openai import APIError
 from neuroroute.baselines import run_always_large, run_always_small, run_fixed_pipeline
 from neuroroute.cache import DiskCache
 from neuroroute.config import load_config
+from neuroroute.estimator.base import ESTIMATOR_NAMES, EstimatorName
 from neuroroute.llm import LLMClient
 from neuroroute.orchestrator import Orchestrator
-from neuroroute.planner import load_settings
+from neuroroute.planner import PlannerSettings, load_settings
 from neuroroute.types import BudgetSpec, CallStatus, ExecutionPlan, RunTotals, RunTrace
 
 from ._jsonl import encode_row, parse_row, read_rows
@@ -30,6 +33,11 @@ _BASELINES = {
 }
 SYSTEMS = (*_BASELINES, "neuroroute")
 RAW_DIR = Path("results/raw")
+
+
+def settings_fingerprint(settings: PlannerSettings) -> str:
+    data = json.dumps(asdict(settings), sort_keys=True).encode("utf-8")
+    return sha256(data).hexdigest()
 
 
 def _recover_history(
@@ -122,10 +130,12 @@ def _benchmark_row(
     estimate = asdict(trace.estimate) if trace.estimate is not None else None
     if estimate is not None:
         del estimate["records"]
+    estimator = runtime.settings.estimator if system == "neuroroute" else None
     return {
         "run_id": run_id,
         "item_id": item.id,
         "system": system,
+        "settings_sha256": settings_fingerprint(runtime.settings),
         "difficulty_label": item.difficulty_label,
         "split": item.split,
         "prediction": trace.final_answer,
@@ -154,6 +164,10 @@ def _benchmark_row(
         or (not trace.records and trace.stop_reason == "api_error")
         else sum(count for count in fresh_retries if count is not None),
         "estimate": estimate,
+        "estimator": estimator,
+        "estimator_used": "prompted"
+        if trace.estimate is not None and trace.estimate.fallback_used
+        else estimator,
         "plans": [asdict(attempt.plan) for attempt in trace.attempts]
         or [asdict(trace.plan)],
         "configured_budget": asdict(runtime.settings.risk_budgets[trace.estimate.risk])
@@ -194,6 +208,25 @@ def run_benchmark(
     written = skipped = 0
     with path.open("a+b") as stream:
         history = _recover_history(stream, path)
+        fingerprints = {
+            system: settings_fingerprint(runtimes[system].settings)
+            for system in systems
+        }
+        if any(
+            row.get("settings_sha256") not in (None, fingerprints[system])
+            for (system, _), row in history.items()
+            if system in fingerprints
+        ):
+            raise ValueError("Existing rows used different settings. Use a new run ID")
+        if "neuroroute" in systems and any(
+            row.get("estimator", "prompted")
+            != runtimes["neuroroute"].settings.estimator
+            for row in history.values()
+            if row["system"] == "neuroroute"
+        ):
+            raise ValueError(
+                "Existing NeuroRoute rows used a different estimator. Use a new run ID"
+            )
         used = sum(_used_tokens(row) for row in history.values())
         pairs = ((system, item) for item in items for system in systems)
         try:
@@ -244,6 +277,16 @@ def run_benchmark(
     print(
         f"{path}: {written} new, {skipped} skipped, {len(history)} saved, {used:,} tokens used"
     )
+    fast_rows = [
+        row
+        for row in history.values()
+        if row.get("estimator") == "fast" and row.get("estimate") is not None
+    ]
+    if fast_rows:
+        fallbacks = sum(row["estimate"]["fallback_used"] for row in fast_rows)
+        print(
+            f"Fast estimator fallback rate: {fallbacks}/{len(fast_rows)} ({fallbacks / len(fast_rows):.1%})"
+        )
     print(
         ", ".join(
             f"{status}={counts[status]}"
@@ -253,13 +296,40 @@ def run_benchmark(
 
 
 def _make_runtimes(
-    systems: Sequence[str], run_id: str, use_judge: bool
+    systems: Sequence[str],
+    run_id: str,
+    use_judge: bool,
+    estimator: EstimatorName | None = None,
+    fresh_cache: Path | None = None,
+    settings_path: Path | None = None,
+    warm_retriever: bool = False,
 ) -> tuple[dict[str, Orchestrator], LLMClient | None]:
-    registry, settings = load_config(), load_settings()
+    registry = load_config()
+    settings = (
+        load_settings() if settings_path is None else load_settings(settings_path)
+    )
+    if estimator is not None:
+        settings = replace(settings, estimator=estimator)
     cache_dir = Path("data/cache/bench") / run_id
+    if fresh_cache is not None:
+        original = cache_dir.resolve()
+        cache_dir = fresh_cache.resolve()
+        if cache_dir.is_relative_to(original) or original.is_relative_to(cache_dir):
+            raise ValueError(
+                "--fresh-cache must be separate from the original run cache"
+            )
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        if any(cache_dir.iterdir()):
+            raise ValueError(f"--fresh-cache directory must be empty: {cache_dir}")
     base = Orchestrator(
         LLMClient(registry, DiskCache(cache_dir / f"{systems[0]}.sqlite3")), settings
     )
+    if warm_retriever:
+        from neuroroute.retriever import Retriever
+
+        retriever = Retriever.load()
+        retriever.embed_queries(["Local index warmup"])
+        base = replace(base, retriever=retriever)
     runtimes = {systems[0]: base}
     for system in systems[1:]:
         client = LLMClient(registry, DiskCache(cache_dir / f"{system}.sqlite3"))
@@ -286,7 +356,24 @@ def main() -> None:
     parser.add_argument("--max-daily-tokens", type=int)
     parser.add_argument("--sleep-between", type=float, default=0.0)
     parser.add_argument("--use-judge", action="store_true")
+    parser.add_argument(
+        "--fresh-cache",
+        type=Path,
+        metavar="DIR",
+        help="Store responses in a separate empty directory",
+    )
+    parser.add_argument(
+        "--estimator",
+        choices=ESTIMATOR_NAMES,
+        help="Override the NeuroRoute estimator in settings.yaml",
+    )
     parser.add_argument("--dataset", type=Path, default=DATASET)
+    parser.add_argument("--settings", type=Path, help="Use a frozen settings YAML file")
+    parser.add_argument(
+        "--warm-retriever",
+        action="store_true",
+        help="Load the local index before timing",
+    )
     parser.add_argument("--raw-dir", type=Path, default=RAW_DIR)
     args = parser.parse_args()
     systems = tuple(dict.fromkeys(name.strip() for name in args.systems.split(",")))
@@ -313,7 +400,18 @@ def main() -> None:
     ][: args.limit]
     if not items:
         parser.error("No benchmark items match these filters")
-    runtimes, judge = _make_runtimes(systems, args.run_id, args.use_judge)
+    try:
+        runtimes, judge = _make_runtimes(
+            systems,
+            args.run_id,
+            args.use_judge,
+            args.estimator,
+            args.fresh_cache,
+            args.settings,
+            args.warm_retriever,
+        )
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     run_benchmark(
         items,
         systems,

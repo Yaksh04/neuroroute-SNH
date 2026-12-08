@@ -408,7 +408,9 @@ def test_cheap_tiers_use_fresh_consistency_samples_only(
         ),
         settings=replace(
             settings,
-            confidence=replace(settings.confidence, samples=2),
+            confidence=replace(
+                settings.confidence, samples=2, gate_low_risk_samples=False
+            ),
             allow_large_answer_tier=True,
         ),
     )
@@ -434,6 +436,122 @@ def test_cheap_tiers_use_fresh_consistency_samples_only(
     )
     assert trace.stop_reason == "confidence_threshold"
     assert trace.totals.cost_usd == pytest.approx(0.00009 if sample_count else 0.00006)
+
+
+@pytest.mark.parametrize(
+    ("initial_confidence", "expected_samples"), [(0.95, 0), (0.65, 1)]
+)
+def test_low_risk_sampling_stops_after_reaching_confidence_threshold(
+    runtime: Orchestrator,
+    monkeypatch: pytest.MonkeyPatch,
+    initial_confidence: float,
+    expected_samples: int,
+) -> None:
+    settings = runtime.settings
+    assert settings.confidence is not None
+    runtime = replace(
+        runtime,
+        settings=replace(
+            settings,
+            confidence=replace(
+                settings.confidence, samples=2, gate_low_risk_samples=True
+            ),
+        ),
+    )
+    replies = [_answer("Paris", initial_confidence)]
+    if expected_samples:
+        replies.append(_answer("Paris", 0.95))
+    complete = _mock_replies(monkeypatch, *replies)
+    trace = runtime.run_query("What is the capital of France?")
+
+    assert complete.call_count == 1 + expected_samples
+    assert trace.final_answer == "Paris"
+    assert trace.stop_reason == "confidence_threshold"
+    assert trace.node_results["sample_2"].extra["skipped"] == "Confidence threshold met"
+    assert trace.attempts[0].signals["self_consistency"] == (
+        1.0 if expected_samples else None
+    )
+    assert len(trace.node_metrics) == 1 + expected_samples
+    assert trace.totals.cost_usd == pytest.approx(0.00013 + expected_samples * 0.00003)
+
+
+def test_sampling_gate_keeps_samples_for_medium_risk(
+    runtime: Orchestrator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = runtime.settings
+    assert settings.confidence is not None
+    runtime = replace(
+        runtime,
+        estimator=FixedEstimator(
+            EstimatorOutput(0.2, "medium", False, False, "text", "Test")
+        ),
+        settings=replace(
+            settings,
+            confidence=replace(
+                settings.confidence, samples=2, gate_low_risk_samples=True
+            ),
+        ),
+    )
+    reply = _answer("Paris", 0.95)
+    complete = _mock_replies(monkeypatch, reply, reply, reply)
+    trace = runtime.run_query("What is the capital of France?")
+
+    assert complete.call_count == 3
+    assert trace.attempts[0].signals["self_consistency"] == 1.0
+
+
+@pytest.mark.parametrize(("answer_confidence", "verify"), [(0.95, False), (0.72, True)])
+def test_conditional_document_review(
+    runtime: Orchestrator,
+    monkeypatch: pytest.MonkeyPatch,
+    answer_confidence: float,
+    verify: bool,
+) -> None:
+    confidence = runtime.settings.confidence
+    assert confidence is not None
+    estimate = EstimatorOutput(
+        0.35,
+        "medium",
+        True,
+        False,
+        "text",
+        "Test",
+        route="rag_medium",
+        route_confidence=0.98,
+    )
+    runtime = replace(
+        runtime,
+        estimator=FixedEstimator(estimate),
+        settings=replace(
+            runtime.settings,
+            conditional_retrieval_review=True,
+            confidence=replace(confidence, samples=0 if verify else 2),
+        ),
+    )
+    replies = [_answer("Paris", answer_confidence)]
+    if verify:
+        replies.append(('{"verdict":"supports","confidence":1}', 10, 10))
+    complete = _mock_replies(monkeypatch, *replies)
+    trace = runtime.run_query("Which city is in the passage?")
+
+    assert [step.type for step in trace.attempts[0].plan.nodes[:2]] == [
+        "retriever",
+        "llm",
+    ]
+    assert trace.final_answer == "Paris"
+    assert trace.stop_reason == "confidence_threshold"
+    assert complete.call_count == 1 + verify
+    if verify:
+        assert trace.attempts[0].next_rung == "add_verifier"
+        assert [call.node for call in trace.records if not call.cached] == [
+            "llm",
+            "verifier",
+        ]
+    else:
+        assert (
+            trace.node_results["sample_1"].extra["skipped"]
+            == "Confidence threshold met"
+        )
 
 
 @pytest.mark.parametrize(

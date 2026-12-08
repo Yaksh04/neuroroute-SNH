@@ -1,0 +1,40 @@
+medium_min_difficulty: 0.35
+large_min_difficulty: 0.75
+allow_large_answer_tier: false
+verifier_min_difficulty: 0.65
+verifier_tier: large
+retrieval_k: 3
+retry_max_tokens_multiplier: 2.0
+retrieval_min_score: 0.45
+benchmark_seed: 42
+estimator: fast
+fallback_threshold: 0.8964818120002747
+budget_excludes_backoff: true
+difficulty_budget_scale: 0.5
+confidence:
+  weights:
+    self_reported: 0.4
+    self_consistency: 0.15
+    retrieval: 0.1
+    verifier: 0.35
+  thresholds:
+    low: 0.7
+    medium: 0.78
+    high: 0.88
+  samples: 2
+  gate_low_risk_samples: true
+  temperature: 0.6
+risk_budgets:
+  low:
+    max_cost: 0.002
+    max_latency_s: 8.0
+    max_escalations: 1
+  medium:
+    max_cost: 0.005
+    max_latency_s: 18.0
+    max_escalations: 1
+  high:
+    max_cost: 0.015
+    max_latency_s: 35.0
+    max_escalations: 2
+conditional_retrieval_review: true

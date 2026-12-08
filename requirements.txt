@@ -1,3 +1,6 @@
--e .
+-e .[dashboard]
+# Dataset preparation and development checks.
+datasets
+httpx
 pytest
 ruff

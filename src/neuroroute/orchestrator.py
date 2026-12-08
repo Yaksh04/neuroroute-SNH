@@ -1,7 +1,11 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from functools import cached_property, partial
 from math import ceil
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 from .confidence import (
     ConfidenceSettings,
@@ -12,6 +16,7 @@ from .confidence import (
 )
 from .config import ConfigError, load_config
 from .estimator import Estimator, EstimatorOutput
+from .estimator.heuristic import HeuristicEstimator
 from .estimator.prompted import PromptedEstimator
 from .executor import PassageRetriever, build_execution_nodes, execute_plan
 from .llm import LLMClient
@@ -26,6 +31,12 @@ from .types import (
     RunTrace,
 )
 
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
+    from .retriever import Retriever
+
 _NEXT_TIER = {"small": "medium", "medium": "large"}
 _BUDGET_STOPS = ("max_cost", "max_latency_s")
 _TOKEN_FAILURES = ("length_truncated", "parse_failed")
@@ -33,14 +44,20 @@ _TOKEN_FAILURES = ("length_truncated", "parse_failed")
 
 @dataclass
 class _LocalRetriever:
-    index: PassageRetriever | None = None
+    index: Retriever | None = None
 
-    def retrieve(self, query: str, k: int = 5) -> list[tuple[str, float, str]]:
+    def _loaded_index(self) -> Retriever:
         if self.index is None:
             from .retriever import Retriever
 
             self.index = Retriever.load()
-        return self.index.retrieve(query, k=k)
+        return self.index
+
+    def retrieve(self, query: str, k: int = 5) -> list[tuple[str, float, str]]:
+        return self._loaded_index().retrieve(query, k=k)
+
+    def embed_queries(self, queries: Sequence[str]) -> NDArray[np.float32]:
+        return self._loaded_index().embed_queries(queries)
 
 
 @dataclass(frozen=True)
@@ -64,7 +81,7 @@ class Orchestrator:
     retriever: PassageRetriever = field(default_factory=_LocalRetriever)
 
     @classmethod
-    def from_config(cls) -> "Orchestrator":
+    def from_config(cls) -> Orchestrator:
         return cls(LLMClient(load_config()), load_settings())
 
     def execution_nodes(
@@ -73,6 +90,21 @@ class Orchestrator:
         return build_execution_nodes(
             self.client, self.retriever, sampling_temperature=sampling_temperature
         )
+
+    @cached_property
+    def _configured_estimator(self) -> Estimator:
+        if self.settings.estimator == "heuristic":
+            return HeuristicEstimator()
+        prompted = PromptedEstimator(self.client)
+        if self.settings.estimator == "fast":
+            from .estimator.fast import FastEstimator, QueryEmbedder
+
+            if not isinstance(self.retriever, QueryEmbedder):
+                raise ConfigError(
+                    "The fast estimator requires a retriever with query embeddings"
+                )
+            return FastEstimator.load(self.retriever, prompted, self.settings)
+        return prompted
 
     def run_query(
         self, query: str, attachments: Sequence[str] | None = None
@@ -86,9 +118,7 @@ class Orchestrator:
 
         attachment_types = tuple(attachments or ())
         estimator = (
-            self.estimator
-            if self.estimator is not None
-            else PromptedEstimator(self.client)
+            self.estimator if self.estimator is not None else self._configured_estimator
         )
         started = perf_counter()
         estimate = estimator.estimate(query, attachment_types)
@@ -96,6 +126,23 @@ class Orchestrator:
         plan = generate_plan(estimate, self.settings)
         nodes = self.execution_nodes(sampling_temperature=confidence.temperature)
         threshold = confidence.thresholds[estimate.risk]
+        review_retrieval = (
+            self.settings.conditional_retrieval_review
+            and estimate.route in ("rag_medium", "needs_retrieval")
+            and estimate.risk == "medium"
+            and estimate.needs_retrieval
+            and not estimate.fallback_used
+            and estimate.modality == "text"
+            and not estimate.needs_tool
+            and estimate.route_confidence is not None
+            and estimate.route_confidence >= self.settings.fallback_threshold
+        )
+        sample_skip_reason = (
+            partial(_sample_skip_reason, confidence, threshold)
+            if review_retrieval
+            or (confidence.gate_low_risk_samples and estimate.risk == "low")
+            else None
+        )
         attempts: list[RunAttempt] = []
         candidates: dict[str, int] = {}
         trace = None
@@ -113,9 +160,18 @@ class Orchestrator:
                 estimator_latency_s=estimator_latency,
                 escalations=len(attempts),
                 previous_trace=trace,
+                sample_skip_reason=sample_skip_reason,
             )
             attempt = score_attempt(trace, confidence, escalation)
             attempt.failure_reason, failed_node = _classify_failure(attempt, threshold)
+            if (
+                estimate.merged_routes
+                and estimate.risk == "high"
+                and "verifier" not in {step.type for step in plan.nodes}
+                and attempt.answer
+                and attempt.failure_reason in (None, "low_confidence")
+            ):
+                attempt.failure_reason = "verification_required"
             answer_key = normalize_answer(attempt.answer)
             if answer_key:
                 previous = candidates.get(answer_key)
@@ -151,6 +207,7 @@ class Orchestrator:
                 attempt.failure_reason,
                 failed_node=failed_node,
                 add_retrieval=add_retrieval,
+                review_retrieval=review_retrieval,
             )
             if next_plan is None:
                 reason = "no_escalation_available"
@@ -296,6 +353,19 @@ def _with_samples(plan: ExecutionPlan, count: int) -> ExecutionPlan:
     return replace(plan, nodes=[*plan.nodes, *samples])
 
 
+def _sample_skip_reason(
+    settings: ConfidenceSettings, threshold: float, trace: RunTrace
+) -> str | None:
+    answer = trace.node_results["llm"]
+    if answer.status != "ok" or not answer.output.strip():
+        return "No candidate answer"
+    if answer.records and answer.records[-1].finish_reason == "length":
+        return "Candidate answer truncated"
+    if combine_confidence(collect_signals(trace), settings.weights) >= threshold:
+        return "Confidence threshold met"
+    return None
+
+
 def _escalate(
     plan: ExecutionPlan,
     estimate: EstimatorOutput,
@@ -305,6 +375,7 @@ def _escalate(
     *,
     failed_node: str | None,
     add_retrieval: bool,
+    review_retrieval: bool = False,
 ) -> tuple[ExecutionPlan, str] | None:
     if failure is None:
         return None
@@ -322,7 +393,15 @@ def _escalate(
 
     tier = str(steps["llm"].params["tier"])
     next_tier = _NEXT_TIER.get(tier)
-    if add_retrieval:
+    verify = "verifier" in steps
+    if failure == "verification_required" or (
+        (estimate.merged_routes or review_retrieval)
+        and failure == "low_confidence"
+        and not verify
+        and not add_retrieval
+    ):
+        verify, action = True, "add_verifier"
+    elif add_retrieval:
         action = "add_retrieval"
     elif next_tier is not None and (
         settings.allow_large_answer_tier or next_tier != "large"
@@ -331,7 +410,7 @@ def _escalate(
     else:
         return None
     revised = replace(estimate, needs_retrieval=add_retrieval or "retriever" in steps)
-    next_plan = generate_plan(revised, settings, tier=tier, verify="verifier" in steps)
+    next_plan = generate_plan(revised, settings, tier=tier, verify=verify)
     # Keep a raised cap on nodes that keep their tier. A new tier starts at its own cap.
     for node in next_plan.nodes:
         previous = steps.get(node.id)

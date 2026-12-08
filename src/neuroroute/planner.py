@@ -2,6 +2,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from sys import float_info
+from typing import cast
 
 import yaml
 
@@ -9,7 +10,7 @@ from ._json import read_score
 from .confidence import SIGNALS, ConfidenceSettings
 from .config import ConfigError, _require_fields
 from .estimator import EstimatorOutput
-from .estimator.base import RISKS, Risk
+from .estimator.base import ESTIMATOR_NAMES, RISKS, EstimatorName, Risk
 from .types import BudgetSpec, ExecutionPlan, PlanNode
 
 _SETTINGS_FIELDS = (
@@ -40,6 +41,9 @@ class PlannerSettings:
     benchmark_seed: int | None = None
     budget_excludes_backoff: bool = True
     allow_large_answer_tier: bool = True
+    estimator: EstimatorName = "prompted"
+    fallback_threshold: float = 0.7
+    conditional_retrieval_review: bool = False
 
 
 def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
@@ -58,11 +62,15 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
             "benchmark_seed",
             "budget_excludes_backoff",
             "allow_large_answer_tier",
+            "estimator",
+            "fallback_threshold",
+            "conditional_retrieval_review",
         ),
     )
     settings = {
         "retry_max_tokens_multiplier": _DEFAULT_RETRY_MULTIPLIER,
         "retrieval_min_score": _DEFAULT_RETRIEVAL_MIN_SCORE,
+        "fallback_threshold": 0.7,
         **settings,
     }
     medium = _threshold(settings, "medium_min_difficulty")
@@ -88,6 +96,12 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
     allow_large_answer_tier = settings.get("allow_large_answer_tier", True)
     if not isinstance(allow_large_answer_tier, bool):
         raise ConfigError("allow_large_answer_tier must be a boolean")
+    estimator = settings.get("estimator", "prompted")
+    if estimator not in ESTIMATOR_NAMES:
+        raise ConfigError("estimator must be fast, prompted, or heuristic")
+    conditional_review = settings.get("conditional_retrieval_review", False)
+    if not isinstance(conditional_review, bool):
+        raise ConfigError("conditional_retrieval_review must be a boolean")
     return PlannerSettings(
         medium_min_difficulty=medium,
         large_min_difficulty=large,
@@ -113,6 +127,9 @@ def load_settings(path: str | Path = "config/settings.yaml") -> PlannerSettings:
         else None,
         budget_excludes_backoff=budget_excludes_backoff,
         allow_large_answer_tier=allow_large_answer_tier,
+        estimator=cast(EstimatorName, estimator),
+        fallback_threshold=_threshold(settings, "fallback_threshold"),
+        conditional_retrieval_review=conditional_review,
     )
 
 
@@ -155,7 +172,7 @@ def generate_plan(
         tier = _answer_tier(difficulty, settings)
     nodes.append(PlanNode("llm", "llm", {"tier": tier}, answer_dependencies))
     if verify is None:
-        verify = (
+        verify = not estimator_output.merged_routes and (
             estimator_output.risk == "high"
             or difficulty >= settings.verifier_min_difficulty
         )
@@ -237,7 +254,10 @@ def _read_integer(value: object, location: str, *, minimum: int) -> int:
 
 def _read_confidence_settings(value: object) -> ConfidenceSettings:
     entries = _require_fields(
-        value, ("weights", "thresholds", "samples", "temperature"), "confidence"
+        value,
+        ("weights", "thresholds", "samples", "temperature"),
+        "confidence",
+        ("gate_low_risk_samples",),
     )
     weights_data = _require_fields(entries["weights"], SIGNALS, "confidence.weights")
     weights = {name: _threshold(weights_data, name) for name in SIGNALS}
@@ -250,9 +270,13 @@ def _read_confidence_settings(value: object) -> ConfidenceSettings:
     temperature = _read_number(entries["temperature"], "confidence.temperature")
     if temperature > 2 or (samples and temperature == 0):
         raise ConfigError("confidence.temperature must be in (0, 2] when sampling")
+    gate_low_risk_samples = entries.get("gate_low_risk_samples", False)
+    if not isinstance(gate_low_risk_samples, bool):
+        raise ConfigError("confidence.gate_low_risk_samples must be a boolean")
     return ConfidenceSettings(
         weights=weights,
         thresholds={risk: _threshold(thresholds_data, risk) for risk in RISKS},
         samples=samples,
         temperature=temperature,
+        gate_low_risk_samples=gate_low_risk_samples,
     )

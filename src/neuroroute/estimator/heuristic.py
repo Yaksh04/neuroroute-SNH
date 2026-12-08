@@ -7,10 +7,7 @@ from .features import extract_features
 class HeuristicEstimator(Estimator):
     def estimate(self, query: str, attachments: Sequence[str] = ()) -> EstimatorOutput:
         features = extract_features(query, attachments)
-        needs_tool = features.has_arithmetic or bool(
-            features.math_keywords
-            and (features.digit_count or features.question_type == "instruction")
-        )
+        needs_tool = features.needs_tool
         needs_retrieval = (
             features.retrieval_hint
             or features.question_type == "lookup"
