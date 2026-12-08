@@ -1,5 +1,14 @@
 .env
+.env.*
+!.env.example
 .streamlit/secrets.toml
+credentials.json
+service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
 .venv/
 __pycache__/
 *.py[cod]
@@ -7,7 +16,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .cache/
-/data/cache/
+/data/cache*
 *.egg-info/
 build/
 dist/

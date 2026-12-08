@@ -1,15 +1,19 @@
+from __future__ import annotations
+
 import json
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Protocol, Self
+from typing import TYPE_CHECKING, Protocol, Self
 
-import faiss
 import numpy as np
 from numpy.typing import NDArray
 
 from .config import ConfigError, load_config
+
+if TYPE_CHECKING:
+    from faiss import Index
 
 DEFAULT_INDEX = Path("data/cache/corpus.faiss.npz")
 _PASSAGE_WORDS = 128
@@ -30,7 +34,7 @@ class Document:
 
 @dataclass
 class Retriever:
-    _index: faiss.Index
+    _index: Index
     _passages: list[tuple[str, str]]
     _encoder: _Encoder
 
@@ -50,6 +54,8 @@ class Retriever:
         model_name = load_config().embedding_model
         if model_name is None:
             raise ConfigError("Set embedding_model in config/models.yaml")
+        import faiss
+
         encoder = _load_encoder(model_name)
         embeddings = _embed(encoder, [text for text, _ in passages])
         index = faiss.IndexFlatIP(embeddings.shape[1])
@@ -60,6 +66,8 @@ class Retriever:
     @classmethod
     def load(cls, index_path: str | Path = DEFAULT_INDEX) -> Self:
         """Load a locally built index and the encoder used to create it."""
+        import faiss
+
         with np.load(index_path, allow_pickle=False) as archive:
             index = faiss.deserialize_index(archive["index"])
             metadata = json.loads(archive["metadata"].item())
@@ -119,8 +127,10 @@ def _split_passages(text: str) -> Iterator[str]:
 
 
 def _save_index(
-    path: Path, index: faiss.Index, passages: list[tuple[str, str]], model_name: str
+    path: Path, index: Index, passages: list[tuple[str, str]], model_name: str
 ) -> None:
+    import faiss
+
     path.parent.mkdir(parents=True, exist_ok=True)
     metadata = json.dumps({"embedding_model": model_name, "passages": passages})
     with TemporaryDirectory(dir=path.parent) as staging:

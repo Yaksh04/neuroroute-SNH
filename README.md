@@ -11,42 +11,38 @@ Input → Complexity Estimator → Model/Tool Graph Generation → Execution
 
 The estimator can use a prompted model, local heuristics, or a trained classifier. Retrieval uses a local MiniLM and FAISS index. Model calls share one cache and telemetry wrapper. Low-risk answers stop requesting extra confidence samples once they reach their configured threshold.
 
-## Development setup
+## Replay deployment
 
-Use Python 3.11. From the repository root on Windows PowerShell, run:
+Use Python 3.11. From the repository root on Windows PowerShell, run these commands.
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\ruff.exe check .
+.\.venv\Scripts\python.exe -m streamlit run app/streamlit_app.py
 ```
 
-Use the virtual environment's Python from the repository root. Benchmark entry points use module names.
+For hosted Replay, install `requirements.txt` and set `app/streamlit_app.py` as the entry point. Replay, saved Compare, and Results use bundled files and work without provider credentials or an embedding index. `pip install .[dashboard]` installs the same dashboard dependency set.
+
+## Live and development setup
+
+Install the full dependencies into the project's virtual environment for Live mode, index rebuilding, benchmark commands, and development checks.
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-full.txt
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\ruff.exe check .
 .\.venv\Scripts\python.exe -m bench.probe_large --help
 .\.venv\Scripts\python.exe -m bench.run_bench --help
 ```
 
-The tests run offline without API credentials. Set `NEUROROUTE_MOCK=1` in `.env` or your shell before creating an `LLMClient` to use deterministic mock responses. The client caches responses in `data/cache/`. Cache hits retain the original tokens, latency, and cost with `cached=True`.
-
-## Streamlit dashboard
-
-After installing the requirements, launch the dashboard from the repository root.
-
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run app/streamlit_app.py
-```
-
-Replay opens saved runs from `results/` without API keys. Use Compare for the four-system view and Results for benchmark charts and cost projections. Live mode uses the estimator in `config/settings.yaml` and the provider variables named in `config/models.yaml`, set in the process environment, `.env`, or `.streamlit/secrets.toml`. The optional image and audio upload passes the file type to a demo node.
+The tests run offline without API credentials. Set `NEUROROUTE_MOCK=1` in `.env` or your shell to use deterministic mock responses. The client caches responses in `data/cache/` and retains the original tokens, latency, and cost on a cache hit. Live uses the estimator in `config/settings.yaml`. Set the provider variables named in `config/models.yaml` in the environment, `.env`, or a local `.streamlit/secrets.toml` based on `.streamlit/secrets.toml.example`. The image and audio upload demonstrates the modality routing decision.
 
 ### Demo walkthrough
 
-1. In **Workbench → Replay**, choose the saved question about the capital of France. Show the direct answer, confidence samples, and confidence-based stop.
-2. In **Compare → Replay**, choose the Cedar Harbor bus question. Inspect the retrieval node and compare the boarding location with the two direct-model answers.
-3. Back in **Workbench → Replay**, select the eight-digit integers question. Switch from **Initial plan** to **Escalation 1**. Show the added retrieval node and the cost-budget stop.
-4. In **Results**, pick `document-routing-2026-12-08` for the full test evaluation of the configuration in `selected.yaml`. The replay queries come from earlier recorded demo runs.
+1. In **Workbench → Replay**, click **Direct answer**. Show the answer, confidence samples, and confidence-based stop.
+2. Click **With retrieval** and open **Retrieved evidence**. In **Compare**, use the same Cedar Harbor run to compare the boarding location across systems.
+3. Back in **Workbench → Replay**, click **Escalation**. Switch from **Initial plan** to **Escalation 1**. Show the added retrieval node and the cost-budget stop.
+4. In **Results**, compare the original rescored run with the frozen v2 evaluation. The v2 charts and cost projections open by default. The replay queries come from earlier recorded demo runs.
 
 ## Evaluation
 
@@ -64,4 +60,4 @@ The benchmark runs NeuroRoute alongside always-small, always-large, and a fixed 
 | `results/` | Raw logs, saved traces, and generated reports |
 | `tests/` | Automated tests |
 
-Before connecting a provider, check the tiers and prices in `config/models.yaml`, then copy `.env.example` to `.env` and set the required variables. Process environment variables take precedence over `.env` values. Git ignores `.env`. The project rules are in [AGENTS.md](AGENTS.md).
+Before connecting a provider, check the tiers and prices in `config/models.yaml`. Process environment variables take precedence over `.env` values. Git ignores local credentials and caches. The project rules are in [AGENTS.md](AGENTS.md).

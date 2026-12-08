@@ -6,20 +6,28 @@ build-backend = "setuptools.build_meta"
 name = "neuroroute"
 version = "0.1.0"
 requires-python = ">=3.11,<3.12"
-dependencies = [
+[project.optional-dependencies]
+dashboard = [
+    "altair",
+    "graphviz>=0.19",
+    "matplotlib",
+    "pandas",
+    "PyYAML",
+    "streamlit>=1.55,<2",
+]
+live = [
     "faiss-cpu",
     "joblib",
-    "matplotlib",
     "numpy",
     "openai>=2,<3",
     "PyYAML",
     "python-dotenv",
     "scikit-learn",
     "sentence-transformers",
+    "torch",
 ]
-
-[project.optional-dependencies]
-dashboard = ["graphviz>=0.19", "streamlit>=1.55,<2"]
+benchmark = ["datasets", "matplotlib"]
+dev = ["httpx", "pytest", "ruff"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
