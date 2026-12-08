@@ -96,39 +96,42 @@ Each system ran on the same 60 test items. In v2, NeuroRoute reached comparable 
 
 ## Third-party models, APIs and datasets
 
-This inventory covers the configured models, provider, corpus and evaluation inputs, and direct project dependencies. The [project license](LICENSE) applies to NeuroRoute's own work.
+This inventory covers the configured models, inference provider, datasets, and direct project dependencies. Model licenses cover the published weights. Access to hosted inference follows the provider terms in the table.
 
 | Model, API, dataset, or library | Purpose | License |
 | --- | --- | --- |
-| `openai/gpt-oss-20b` | Small model tier and prompted estimator | VERIFY BEFORE SUBMITTING |
-| `openai/gpt-oss-120b` | Medium model tier | VERIFY BEFORE SUBMITTING |
-| `qwen/qwen3.8-27b` | Large baseline and configured verifier | VERIFY BEFORE SUBMITTING |
-| `sentence-transformers/all-MiniLM-L6-v2` | Local passage and query embeddings | VERIFY BEFORE SUBMITTING |
-| Groq OpenAI-compatible API | Hosted model inference | VERIFY BEFORE SUBMITTING |
-| ARC-Easy (`allenai/ai2_arc`) | Multiple-choice science evaluation | VERIFY BEFORE SUBMITTING |
-| SQuAD (`rajpurkar/squad`) | Document questions and retrieval passages | VERIFY BEFORE SUBMITTING |
-| GSM8K (`openai/gsm8k`) | Math word-problem evaluation | VERIFY BEFORE SUBMITTING |
-| Starter demo corpus | Passages for the saved retrieval demo | VERIFY BEFORE SUBMITTING |
-| OpenAI Python SDK | Calls the OpenAI-compatible provider | VERIFY BEFORE SUBMITTING |
-| Sentence Transformers | Loads the embedding model and encodes text | VERIFY BEFORE SUBMITTING |
-| PyTorch | Runs local embedding inference | VERIFY BEFORE SUBMITTING |
-| FAISS (`faiss-cpu`) | Searches the local vector index | VERIFY BEFORE SUBMITTING |
-| NumPy | Handles embeddings and numerical arrays | VERIFY BEFORE SUBMITTING |
-| scikit-learn | Trains and evaluates the fast route classifier | VERIFY BEFORE SUBMITTING |
-| Joblib | Saves and loads the trained classifier | VERIFY BEFORE SUBMITTING |
-| Hugging Face Datasets | Prepares source dataset subsets | VERIFY BEFORE SUBMITTING |
-| PyYAML | Reads model and routing configuration | VERIFY BEFORE SUBMITTING |
-| python-dotenv | Loads local environment settings | VERIFY BEFORE SUBMITTING |
-| SQLite via Python `sqlite3` | Stores cached model responses | VERIFY BEFORE SUBMITTING |
-| Streamlit | Serves the Replay, Compare, and Results screens | VERIFY BEFORE SUBMITTING |
-| Graphviz via the `graphviz` package | Renders execution graphs | VERIFY BEFORE SUBMITTING |
-| Altair | Plots confidence by attempt | VERIFY BEFORE SUBMITTING |
-| pandas | Builds dashboard tables | VERIFY BEFORE SUBMITTING |
-| Matplotlib | Generates saved benchmark charts | VERIFY BEFORE SUBMITTING |
-| HTTPX | Provides simulated HTTP responses in tests | VERIFY BEFORE SUBMITTING |
-| pytest | Runs the test suite | VERIFY BEFORE SUBMITTING |
-| Ruff | Checks Python lint and formatting | VERIFY BEFORE SUBMITTING |
-| setuptools | Builds and installs the package | VERIFY BEFORE SUBMITTING |
+| `openai/gpt-oss-20b` | Small model tier and prompted estimator | [Apache-2.0](https://github.com/openai/gpt-oss/blob/main/LICENSE) |
+| `openai/gpt-oss-120b` | Medium model tier | [Apache-2.0](https://github.com/openai/gpt-oss/blob/main/LICENSE) |
+| `qwen/qwen3.8-27b` | Large baseline and configured verifier | [Apache-2.0](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/LICENSE) |
+| `sentence-transformers/all-MiniLM-L6-v2` | Local passage and query embeddings | [Apache-2.0](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) |
+| Groq OpenAI-compatible API | Hosted model inference | [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement) and [Acceptable Use and Responsible AI Policy](https://console.groq.com/docs/legal/ai-policy) |
+| ARC-Easy (`allenai/ai2_arc`) | Multiple-choice science evaluation | [CC BY-SA 4.0](https://huggingface.co/datasets/allenai/ai2_arc) |
+| SQuAD v1.1 (`rajpurkar/squad`) | Document questions and retrieval passages | [CC BY-SA 4.0](https://huggingface.co/datasets/rajpurkar/squad) |
+| GSM8K (`openai/gsm8k`) | Math word-problem evaluation | [MIT](https://huggingface.co/datasets/openai/gsm8k) |
+| OpenAI Python SDK | Calls the OpenAI-compatible provider | [Apache-2.0](https://github.com/openai/openai-python/blob/main/LICENSE) |
+| Sentence Transformers | Loads the embedding model and encodes text | [Apache-2.0](https://github.com/huggingface/sentence-transformers/blob/main/LICENSE) |
+| PyTorch | Runs local embedding inference | [BSD-3-Clause](https://github.com/pytorch/pytorch/blob/main/LICENSE) for PyTorch core, with separate notices for bundled components |
+| FAISS (`faiss-cpu`) | Searches the local vector index | [MIT](https://github.com/facebookresearch/faiss/blob/main/LICENSE) |
+| NumPy | Handles embeddings and numerical arrays | [BSD-3-Clause](https://numpy.org/doc/stable/license.html) for NumPy core, with separate notices for bundled components |
+| scikit-learn | Trains and evaluates the fast route classifier | [BSD-3-Clause](https://github.com/scikit-learn/scikit-learn/blob/main/COPYING) |
+| Joblib | Saves and loads the trained classifier | [BSD-3-Clause](https://github.com/joblib/joblib/blob/main/LICENSE.txt) |
+| Hugging Face Datasets | Prepares source dataset subsets | [Apache-2.0](https://github.com/huggingface/datasets/blob/main/LICENSE) |
+| PyYAML | Reads model and routing configuration | [MIT](https://github.com/yaml/pyyaml/blob/main/LICENSE) |
+| python-dotenv | Loads local environment settings | [BSD-3-Clause](https://github.com/theskumar/python-dotenv/blob/main/LICENSE) |
+| SQLite | Stores cached responses through Python `sqlite3` | [Public domain](https://www.sqlite.org/copyright.html) |
+| Streamlit | Serves the Replay, Compare, and Results screens | [Apache-2.0](https://github.com/streamlit/streamlit/blob/develop/LICENSE) |
+| Python `graphviz` package | Supports execution-graph rendering in the dashboard | [MIT](https://github.com/xflr6/graphviz/blob/master/LICENSE.txt) |
+| Altair | Plots confidence by attempt | [BSD-3-Clause](https://github.com/vega/altair/blob/main/LICENSE) |
+| pandas | Builds dashboard tables | [BSD-3-Clause](https://github.com/pandas-dev/pandas/blob/main/LICENSE) |
+| Matplotlib | Generates saved benchmark charts | [Matplotlib License](https://matplotlib.org/stable/project/license.html) (PSF-based) |
+| HTTPX | Provides simulated HTTP responses in tests | [BSD-3-Clause](https://github.com/encode/httpx/blob/master/LICENSE.md) |
+| pytest | Runs the test suite | [MIT](https://github.com/pytest-dev/pytest/blob/main/LICENSE) |
+| Ruff | Checks Python lint and formatting | [MIT](https://github.com/astral-sh/ruff/blob/main/LICENSE) |
+| setuptools | Builds and installs the package | [MIT](https://github.com/pypa/setuptools/blob/main/LICENSE) |
+
+The bundled evaluation data samples and reformats ARC-Easy by Clark et al., SQuAD by Rajpurkar et al., and GSM8K by Cobbe et al. The ARC-Easy and SQuAD excerpts are distributed under CC BY-SA 4.0, and the GSM8K subset is distributed under MIT. The source links above identify each dataset. [Dataset preparation](scripts/download_data.py)
+
+The fictional [starter demo corpus](data/corpus/starter.jsonl) is part of NeuroRoute's own work and is covered by the [project MIT license](LICENSE).
 
 ## AI-assisted development
 

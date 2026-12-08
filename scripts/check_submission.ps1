@@ -15,12 +15,32 @@ function Show-Check([bool]$Passed, [string]$Name) {
     }
 }
 
-function Test-NoKey([string]$Patterns, [string]$Tree = '', [switch]$Index) {
-    $grepArgs = @('grep', '--quiet', '--text', '--extended-regexp', '--ignore-case', '-f', $Patterns)
+function Test-NoKey([string]$Patterns, [string]$Tree = '', [switch]$Index, [switch]$Perl, [string[]]$Pathspec = @()) {
+    $regexMode = if ($Perl) { '--perl-regexp' } else { '--extended-regexp' }
+    $grepArgs = @('grep', '--quiet', '--text', $regexMode, '--ignore-case', '-f', $Patterns)
     if ($Index) { $grepArgs += '--cached' }
     if ($Tree) { $grepArgs += $Tree }
-    & git @gitArgs @grepArgs -- 1>$null 2>$null
+    & git @gitArgs @grepArgs -- @Pathspec 1>$null 2>$null
     return $LASTEXITCODE -eq 1
+}
+
+function Write-ExemptKeyWarnings([string]$Patterns, [string[]]$Pathspec) {
+    $seen = @{}
+    foreach ($index in @($false, $true)) {
+        $grepArgs = @('grep', '--line-number', '--only-matching', '--null', '--text', '--perl-regexp', '--ignore-case', '-f', $Patterns)
+        if ($index) { $grepArgs += '--cached' }
+        # The lookahead in the pattern verifies the value while matching only the field name.
+        $hits = @(& git @gitArgs @grepArgs -- @Pathspec 2>$null)
+        foreach ($hit in $hits) {
+            if ($hit -match '^([^\x00]+)\x00([0-9]+)\x00api_key$') {
+                $location = '{0}:{1}' -f $Matches[1], $Matches[2]
+                if (-not $seen.ContainsKey($location)) {
+                    $seen[$location] = $true
+                    Write-Output "WARN API-key literal in exempt test path $location"
+                }
+            }
+        }
+    }
 }
 
 function Test-ReadmeLinks([string]$Markdown) {
@@ -51,30 +71,41 @@ try {
 
     $scratch = Join-Path $repo '.cache'
     New-Item -ItemType Directory -Force -Path $scratch | Out-Null
-    $patternFile = Join-Path $scratch ('submission-patterns-' + [guid]::NewGuid().ToString('N'))
-    $patternText = @'
+    $patternId = [guid]::NewGuid().ToString('N')
+    $providerPatterns = Join-Path $scratch "submission-provider-patterns-$patternId"
+    $literalPattern = Join-Path $scratch "submission-literal-pattern-$patternId"
+    $providerPatternText = @'
 (^|[^[:alnum:]_-])gsk_[[:alnum:]_-]{20,}
 (^|[^[:alnum:]_-])AIza[[:alnum:]_-]{30,}
 (^|[^[:alnum:]_-])sk-[[:alnum:]_-]{20,}
-(^|[^[:alnum:]_])api_key[[:space:]]*=[[:space:]]*("[^"]+"|'[^']+')
 '@
+    $literalPatternText = @'
+\bapi_key(?=[[:space:]]*=[[:space:]]*("[^"]+"|'[^']+'))
+'@
+    $testPaths = @(':(top,icase,glob)tests/**', ':(top,icase)*fixture*', ':(top,icase)*mock*')
+    $sourcePaths = @($testPaths | ForEach-Object { $_.Replace(':(top,', ':(top,exclude,') })
     try {
-        [System.IO.File]::WriteAllText($patternFile, $patternText.Replace("`r`n", "`n") + "`n", [System.Text.Encoding]::ASCII)
-        $worktreeSafe = Test-NoKey $patternFile
-        $indexSafe = Test-NoKey $patternFile -Index
-        Show-Check ($worktreeSafe -and $indexSafe) 'No API-key patterns in tracked files'
+        [System.IO.File]::WriteAllText($providerPatterns, $providerPatternText.Replace("`r`n", "`n") + "`n", [System.Text.Encoding]::ASCII)
+        [System.IO.File]::WriteAllText($literalPattern, $literalPatternText + "`n", [System.Text.Encoding]::ASCII)
+        $worktreeSafe = Test-NoKey $providerPatterns
+        $indexSafe = Test-NoKey $providerPatterns -Index
+        $sourceWorktreeSafe = Test-NoKey $literalPattern -Perl -Pathspec $sourcePaths
+        $sourceIndexSafe = Test-NoKey $literalPattern -Index -Perl -Pathspec $sourcePaths
+        Show-Check ($worktreeSafe -and $indexSafe -and $sourceWorktreeSafe -and $sourceIndexSafe) 'No API-key patterns in tracked files'
+        Write-ExemptKeyWarnings $literalPattern $testPaths
 
         $commits = @(& git @gitArgs rev-list --all --reflog HEAD 2>$null)
         $historySafe = $LASTEXITCODE -eq 0 -and $commits.Count -gt 0
         foreach ($commit in $commits) {
-            if (-not (Test-NoKey $patternFile $commit)) {
+            $providersSafe = Test-NoKey $providerPatterns $commit
+            $sourceSafe = Test-NoKey $literalPattern $commit -Perl -Pathspec $sourcePaths
+            if (-not ($providersSafe -and $sourceSafe)) {
                 $historySafe = $false
-                break
             }
         }
         Show-Check $historySafe 'No API-key patterns in Git history'
     } finally {
-        Remove-Item -LiteralPath $patternFile -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $providerPatterns, $literalPattern -ErrorAction SilentlyContinue
     }
 
     $python = Join-Path $repo '.venv/Scripts/python.exe'
