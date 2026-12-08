@@ -4,6 +4,7 @@ import os
 import sys
 from dataclasses import asdict, replace
 from html import escape
+from itertools import chain
 from mimetypes import guess_type
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -40,6 +41,7 @@ from app.trace_view import (
 
 if TYPE_CHECKING:
     from neuroroute.orchestrator import Orchestrator
+    from neuroroute.retriever import Retriever
 
 RESULTS = ROOT / "results"
 _BASELINES = ("always_small", "always_large", "fixed_pipeline")
@@ -165,10 +167,28 @@ def _secret(name: str) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
+@st.cache_resource(show_spinner="Loading the retrieval model and index…")
+def _live_retriever(root: Path) -> Retriever:
+    from data.ingest import read_document_file, read_documents
+    from neuroroute.retriever import DEFAULT_INDEX, Retriever
+
+    index = root / DEFAULT_INDEX
+    if index.is_file():
+        return Retriever.load(index)
+    dashboard_index = root / "data/cache/dashboard/corpus.faiss.npz"
+    if dashboard_index.is_file():
+        return Retriever.load(dashboard_index)
+    documents = chain(
+        read_documents(root / "data/corpus"),
+        read_document_file(root / "data/raw/squad_contexts.jsonl"),
+    )
+    return Retriever.build(documents, dashboard_index)
+
+
 def _live_runtimes() -> tuple[dict[str, Orchestrator], bool]:
     if "live_runtimes" not in st.session_state:
         from neuroroute.cache import DiskCache
-        from neuroroute.config import ModelRegistry, load_config
+        from neuroroute.config import ConfigError, ModelRegistry, load_config
         from neuroroute.llm import LLMClient
         from neuroroute.orchestrator import Orchestrator
         from neuroroute.planner import load_settings
@@ -184,12 +204,28 @@ def _live_runtimes() -> tuple[dict[str, Orchestrator], bool]:
             )
         registry = ModelRegistry(models, registry.mock, registry.embedding_model)
         mock = os.getenv("NEUROROUTE_MOCK", "1" if registry.mock else "0") == "1"
+        missing = {
+            name
+            for model in models.values()
+            for name, value in (
+                (model.api_key_env, model.api_key),
+                (model.base_url_env, model.base_url),
+            )
+            if not value
+        }
+        if not mock and missing:
+            names = ", ".join(sorted(missing))
+            raise ConfigError(
+                f"Set {names} in Streamlit Secrets or the environment to use Live mode."
+            )
         settings = load_settings(ROOT / "config/settings.yaml")
         cache = ROOT / "data/cache/dashboard"
         if mock:
             cache /= "mock"
         base = Orchestrator(
-            LLMClient(registry, DiskCache(cache / "neuroroute.sqlite3")), settings
+            LLMClient(registry, DiskCache(cache / "neuroroute.sqlite3")),
+            settings,
+            retriever=_live_retriever(ROOT),
         )
         runtimes = {"neuroroute": base}
         for system in _BASELINES:
@@ -217,7 +253,10 @@ def _run_live(
             strict=True,
         )
     )
-    runtimes, mock = _live_runtimes()
+    try:
+        runtimes, mock = _live_runtimes()
+    except ConfigError as error:
+        return {}, dict.fromkeys(systems, str(error)), "Live"
     views, errors = {}, {}
     for system in systems:
         runtime = runtimes[system]

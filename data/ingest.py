@@ -11,10 +11,14 @@ DEFAULT_CORPUS = Path("data/corpus")
 def read_documents(corpus: Path) -> Iterator[Document]:
     """Read local JSONL records with an ID and non-empty text."""
     for path in sorted(corpus.glob("*.jsonl")):
-        with path.open(encoding="utf-8-sig") as source:
-            for line_number, line in enumerate(source, start=1):
-                if line.strip():
-                    yield _read_document(line, f"{path}:{line_number}")
+        yield from read_document_file(path)
+
+
+def read_document_file(path: Path) -> Iterator[Document]:
+    with path.open(encoding="utf-8-sig") as source:
+        for line_number, line in enumerate(source, start=1):
+            if line.strip():
+                yield _read_document(line, f"{path}:{line_number}")
 
 
 def _read_document(line: str, location: str) -> Document:

@@ -7,14 +7,17 @@ from pathlib import Path
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from app import trace_view
+from app import streamlit_app, trace_view
 from app.trace_view import from_benchmark, graph_dot, project_costs
-from neuroroute import config
+from neuroroute import config, retriever
 
 APP = Path(__file__).resolve().parents[1] / "app/streamlit_app.py"
 
 
-def test_replay_launch_without_repository_on_import_path():
+@pytest.mark.parametrize(
+    "entrypoint", [APP, APP.parents[1] / "deploy/streamlit_app.py"]
+)
+def test_replay_launch_without_repository_on_import_path(entrypoint: Path):
     script = """
 import sys
 from pathlib import Path
@@ -31,7 +34,7 @@ app.sidebar.radio[0].set_value('Results').run()
 assert not app.exception and app.get('image')
 """
     result = subprocess.run(
-        [sys.executable, "-I", "-B", "-c", script, str(APP)],
+        [sys.executable, "-I", "-B", "-c", script, str(entrypoint)],
         cwd=APP.parents[1],
         capture_output=True,
         text=True,
@@ -39,6 +42,24 @@ assert not app.exception and app.get('image')
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_live_dashboard_prepares_index_on_a_fresh_host(tmp_path, monkeypatch):
+    starter = tmp_path / "data/corpus/starter.jsonl"
+    squad = tmp_path / "data/raw/squad_contexts.jsonl"
+    starter.parent.mkdir(parents=True)
+    squad.parent.mkdir(parents=True)
+    starter.write_text('{"id":"demo","text":"Starter passage"}\n', encoding="utf-8")
+    squad.write_text('{"id":"squad","text":"Dataset passage"}\n', encoding="utf-8")
+    built = object()
+
+    def build(documents, path):
+        assert [document.source_id for document in documents] == ["demo", "squad"]
+        assert path == tmp_path / "data/cache/dashboard/corpus.faiss.npz"
+        return built
+
+    monkeypatch.setattr(retriever.Retriever, "build", build)
+    assert streamlit_app._live_retriever(tmp_path) is built
 
 
 def test_replay_comparison_and_results_without_provider_config(monkeypatch):

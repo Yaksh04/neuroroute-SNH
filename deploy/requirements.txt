@@ -1,0 +1,4 @@
+-r ../requirements.txt
+-e .[live]
+# Use the official CPU wheel on Streamlit Community Cloud's Linux hosts.
+torch @ https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" and python_version == "3.11"

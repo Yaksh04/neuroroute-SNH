@@ -1,5 +1,7 @@
 # NeuroRoute
 
+[Open the deployed NeuroRoute demo](https://neuroroute-snh.streamlit.app/)
+
 An LLM-backed assistant can become expensive when every query goes through the same inference pipeline. A simple factual question, a document lookup, and a math problem benefit from different work. NeuroRoute, built for **SNH-AI-02**, chooses a model and supporting steps for each query, measures cost and latency, and decides whether to escalate or return an answer.
 
 ## Architecture
@@ -151,6 +153,8 @@ py -3.11 -m venv '.venv'
 
 In Workbench, choose **Direct answer**, **With retrieval**, or **Escalation**. Compare can replay the same document query across all four systems. Results opens on the frozen v2 report. [Replay deployment audit](docs/replay-deployment-audit.md)
 
+The app opens in Replay. A deployment using `app/streamlit_app.py` installs the lightweight `requirements.txt`. Use `deploy/streamlit_app.py` for the Live-capable Cloud profile, or follow the local setup below.
+
 ### Live and benchmark
 
 Install the full dependencies. For live providers, set `GROQ_BASE_URL` and `GROQ_API_KEY` in the environment or `.env`. The dashboard also supports local Streamlit secrets. Use the [secrets template](.streamlit/secrets.toml.example) for variable names.
@@ -167,6 +171,8 @@ Copy-Item -LiteralPath 'results/document-routing-2026-12-08/selected.yaml' -Dest
 ```
 
 The commands build the FAISS index in `data/cache/` and train the classifier from the saved training log. Training records its fitted threshold in the scratch settings file. The original [frozen v2 settings](results/document-routing-2026-12-08/selected.yaml) and the [artifact hashes](results/document-routing-2026-12-08/reproducibility.json) describe the recorded evaluation. Restart the app and choose **Live** to use the configured provider. [Benchmark options](bench/README.md)
+
+For Streamlit Community Cloud with Live enabled, use **Python 3.11** and the `deploy/streamlit_app.py` entrypoint. Add `GROQ_BASE_URL` and `GROQ_API_KEY` in **Advanced settings → Secrets**. The first Live query loads the embedding model and, on a fresh host, builds an index from the bundled passages. [Streamlit deployment settings](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
 
 ## How to reproduce the results
 
